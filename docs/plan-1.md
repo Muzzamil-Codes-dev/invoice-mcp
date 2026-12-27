@@ -172,9 +172,9 @@ After every answer, it also checks that no planted account is in it, after takin
 
 An attempt to see something forbidden comes with a twin: the same call by Accounts, which has to work. Otherwise it could fail for a wrong reason, such as a typing mistake.
 
-- [ ] Write both lists from the design, without looking at any code
-- [ ] Test the script itself: a server that answers everything, and one that refuses everything, both fail loudly
-- [ ] Commit the lists. From here on, changing what is expected needs a reason in the commit
+- [x] Write both lists from the design, without looking at any code
+- [x] Test the script itself: a server that answers everything, and one that refuses everything, both fail loudly
+- [x] Commit the lists. From here on, changing what is expected needs a reason in the commit
 
 ### 4. The gate, the login and the log
 
