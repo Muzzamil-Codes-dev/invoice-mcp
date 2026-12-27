@@ -86,7 +86,7 @@ The job and the carriers are set in the sign-in service and travel in the pass. 
 What is left, because we cannot recognise it or because catching it would hide too much:
 - a new account of an unusual shape that a carrier types into, say, the invoice number
 - an account written with look-alike letters from another alphabet
-- an account that was read as a date, or split over two amounts
+- an account that was read as a date, split over two amounts, or typed as an amount when fewer than 5 digits follow its first zeros
 - part of an account, such as the last 8 digits, or an account of fewer than 8 characters
 - an account that used to be on file, or one that the rows of an invoice disagree on
 
@@ -146,7 +146,7 @@ It cannot read any table directly, and it cannot change or delete anything, its 
 
 **A reason can give a price away without naming it.** A carrier can bill one shipment of another carrier at many prices, and the only line without "price differs" is then the right one. So when a line is about another carrier's shipment, only Accounts is told that the price differs. Everybody else is told that the shipment is not theirs, which is reason enough to stop.
 
-Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice. They could stop the server, because Postgres lets every login change its own password and settings. Running `setup` again puts both back.
+Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice. They could stop the server, because Postgres lets every login change its own password and settings. Running `setup` again with a new password puts both back, once the connections that were open are closed.
 
 ### Sign-in
 

@@ -93,6 +93,7 @@ GRANT EXECUTE ON FUNCTION
     assistant.price,
     assistant.amounts_hold_account,
     assistant.plain,
+    assistant.fits_an_amount,
     assistant.with_zeros,
     assistant.holds_known_account,
     assistant.holds_account,

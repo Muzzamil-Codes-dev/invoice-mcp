@@ -26,6 +26,7 @@ HELPERS = {
     "price",
     "amounts_hold_account",
     "plain",
+    "fits_an_amount",
     "with_zeros",
     "holds_known_account",
     "holds_account",

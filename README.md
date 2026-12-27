@@ -143,11 +143,11 @@ What I take from it: a perfect score on my own list only told me about my own li
 
 - Past a speed limit only one refusal a minute gets a row in the log, or the log itself could be flooded. So "every call is in the log" holds within the limits. A request that the MCP toolkit refuses as broken has no row either.
 - An account is recognised when we know it or when it looks like an IBAN. A new one of an unusual shape, one with look-alike letters, or only a part of one can get through. [The design](docs/design.md) lists these.
-- An account can also hide in a date, or be split over two amounts. That is not looked for.
+- An account can also hide in a date, be split over two amounts, or have so many zeros in front that an amount does not give it away. That is not looked for.
 - The other way round, a harmless number that looks like an IBAN is hidden. The answer then says that it cannot be looked up here.
 - If Postgres freezes in the middle of a question, that call waits until it recovers. Twenty of them block the server.
 - Looking up a shipment gets slower as the lists grow: about 0.1 seconds with 4,000 shipments and 500 carriers, and 1.1 seconds with 16,000 and 2,000.
-- Someone who gets hold of the password of the database login can stop the server, for example by changing that password. Running `setup` again puts it right. They can also try to sign in to other databases on the same Postgres server, so a real company would give this one a server of its own, or close the others to it.
+- Someone who gets hold of the password of the database login can say who they are themselves. They can read everything in the seven views, so all prices and carriers, and leave suggestions and log rows in anyone's name. They can also stop the server. They cannot read bank details on file, change an invoice or delete the log. To put it right, run `setup` with a new password and restart Postgres, because a connection that is already open stays open. They can also try to sign in to other databases on the same Postgres server, so a real company would give this one a server of its own, or close the others to it.
 - A change of job counts from the next pass, at most 5 minutes later.
 - It runs on one computer. Putting it on the internet needs HTTPS, and a sign-in for the invoice page.
 - A few misplaced commas in a carrier's file can look like an invoice without bank details. That one is in `invoice-intake`, and the account on file does not change.
