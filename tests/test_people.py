@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from invoice_mcp.people import Job, Person, person_from
+from invoice_mcp.people import TOOLS, Job, Person, allowed, may_see_prices, person_from
 
 
 def claims(**changes: Any) -> dict[str, Any]:
@@ -72,3 +72,25 @@ def test_a_manager_without_a_proper_list_of_carriers_is_nobody(carriers: Any) ->
 @pytest.mark.parametrize("value", [None, "", 7, ["7f3a"]])
 def test_who_and_which_program_have_to_be_known(field: str, value: Any) -> None:
     assert person_from(claims(**{field: value})) is None
+
+
+def someone(job: Job) -> Person:
+    return Person("7f3a", "Mina Berg", job, None, "demo")
+
+
+def test_only_accounts_may_suggest() -> None:
+    assert [job for job in Job if allowed(someone(job), "suggest")] == [Job.ACCOUNTS]
+
+
+@pytest.mark.parametrize("tool", sorted(TOOLS - {"suggest"}))
+@pytest.mark.parametrize("job", Job)
+def test_every_job_may_look(job: Job, tool: str) -> None:
+    assert allowed(someone(job), tool)
+
+
+def test_a_tool_that_nobody_named_is_not_allowed() -> None:
+    assert not any(allowed(someone(job), "approve_invoice") for job in Job)
+
+
+def test_operations_sees_no_prices() -> None:
+    assert [job for job in Job if not may_see_prices(someone(job))] == [Job.OPERATIONS]

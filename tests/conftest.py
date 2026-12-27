@@ -1,6 +1,7 @@
-"""A sign-in service of our own, so the tests can sign any pass, good or bad."""
+"""A sign-in service of our own, so the tests can sign any pass, and an empty invoice database."""
 
 import json
+import os
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,8 +11,14 @@ from typing import Any
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, generate_private_key
+from invoice_intake.store import Connection, connect, create_database, migrate
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from invoice_mcp.passes import ADDRESS, ISSUER
+from invoice_mcp.setup import LOGIN, setup
+
+TEST_URL = os.environ.get("INVOICE_MCP_TEST_URL", "postgresql://localhost/invoice_mcp_test")
+PASSWORD = "only-for-the-tests"
 
 KEY = generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = generate_private_key(public_exponent=65537, key_size=2048)
@@ -109,3 +116,30 @@ def keys_url() -> Iterator[str]:
     server = KeyServer()
     yield server.url
     server.stop()
+
+
+@pytest.fixture
+def owner() -> Iterator[Connection]:
+    """The owner of an invoice database without invoices, and without our login or log yet."""
+    name = conninfo_to_dict(TEST_URL).get("dbname")
+    if name != "invoice_mcp_test":
+        raise ValueError(
+            f"This wipes the database, so it only accepts invoice_mcp_test, not {name}."
+        )
+    create_database(TEST_URL)
+    with connect(TEST_URL) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS invoice_mcp CASCADE")
+        conn.execute("DROP SCHEMA IF EXISTS assistant CASCADE")
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+        # As in a new database. Setup takes this away, and it is not part of a schema.
+        conn.execute("GRANT TEMPORARY ON DATABASE invoice_mcp_test TO PUBLIC")
+        migrate(conn)
+        yield conn
+
+
+@pytest.fixture
+def login_url(owner: Connection) -> str:
+    """The address the server uses, after a setup."""
+    setup(owner, PASSWORD)
+    return make_conninfo(TEST_URL, user=LOGIN, password=PASSWORD)

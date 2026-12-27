@@ -12,6 +12,24 @@ class Job(StrEnum):
     ACCOUNTS = "accounts"
 
 
+LOOK = frozenset(
+    {
+        "who_am_i",
+        "list_waiting",
+        "get_document",
+        "find_invoices",
+        "check_shipment",
+        "summarise",
+    }
+)
+MAY_USE = {
+    Job.OPERATIONS: LOOK,
+    Job.MANAGER: LOOK,
+    Job.ACCOUNTS: LOOK | {"suggest"},
+}
+TOOLS = frozenset().union(*MAY_USE.values())
+
+
 @dataclass(frozen=True)
 class Person:
     id: str
@@ -40,6 +58,14 @@ def person_from(claims: Mapping[str, Any]) -> Person | None:
         if not carriers:
             return None
     return Person(claims["sub"], claims["name"], job, carriers, claims["azp"])
+
+
+def allowed(person: Person, tool: str) -> bool:
+    return tool in MAY_USE[person.job]
+
+
+def may_see_prices(person: Person) -> bool:
+    return person.job is not Job.OPERATIONS
 
 
 def _texts(value: Any) -> frozenset[str] | None:
