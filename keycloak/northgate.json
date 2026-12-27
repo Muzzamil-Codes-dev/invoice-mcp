@@ -1,0 +1,230 @@
+{
+  "realm": "northgate",
+  "displayName": "Northgate Freight (demo, only on this computer)",
+  "enabled": true,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "operations",
+        "description": "All invoices, without prices"
+      },
+      {
+        "name": "carrier-manager",
+        "description": "The invoices of the carriers they look after"
+      },
+      {
+        "name": "accounts",
+        "description": "All invoices with prices, and may suggest"
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "protocol": "openid-connect",
+      "description": "Who signed in",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "invoices",
+      "protocol": "openid-connect",
+      "description": "Ask about invoices",
+      "attributes": {
+        "include.in.token.scope": "true"
+      },
+      "protocolMappers": [
+        {
+          "name": "this server",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "http://127.0.0.1:8020/mcp",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "jobs",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "jobs",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "carriers",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "carriers",
+            "claim.name": "carriers",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "offline_access",
+      "protocol": "openid-connect",
+      "description": "Named here only to hide it: programs ask for it when it is offered, and nobody may have it",
+      "attributes": {
+        "include.in.openid.provider.metadata": "false"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "claude-code",
+      "name": "Claude Code",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8765/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "invoices"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "demo",
+      "name": "The demo client",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8766/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "invoices"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}, {\"name\": \"email\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}, {\"name\": \"firstName\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}, {\"name\": \"lastName\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}, {\"name\": \"carriers\", \"displayName\": \"Carriers they look after\", \"multivalued\": true, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "olu",
+      "enabled": true,
+      "email": "olu@northgate.example",
+      "emailVerified": true,
+      "firstName": "Olu",
+      "lastName": "Adeyemi",
+      "credentials": [
+        {
+          "type": "password",
+          "userLabel": "Made up, only for the demo on this computer",
+          "value": "olu-demo-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "operations"
+      ]
+    },
+    {
+      "username": "mina",
+      "enabled": true,
+      "email": "mina@northgate.example",
+      "emailVerified": true,
+      "firstName": "Mina",
+      "lastName": "Berg",
+      "credentials": [
+        {
+          "type": "password",
+          "userLabel": "Made up, only for the demo on this computer",
+          "value": "mina-demo-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "carrier-manager"
+      ],
+      "attributes": {
+        "carriers": [
+          "harbour-line"
+        ]
+      }
+    },
+    {
+      "username": "ada",
+      "enabled": true,
+      "email": "ada@northgate.example",
+      "emailVerified": true,
+      "firstName": "Ada",
+      "lastName": "Lind",
+      "credentials": [
+        {
+          "type": "password",
+          "userLabel": "Made up, only for the demo on this computer",
+          "value": "ada-demo-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "accounts"
+      ]
+    }
+  ]
+}
