@@ -56,6 +56,14 @@ def test_the_settings_are_gone_after_the_call(conn: Connection) -> None:
     assert conn.execute(PRICES).fetchall() == []
 
 
+def test_one_call_sees_one_moment(owner: Connection, conn: Connection) -> None:
+    """Otherwise a list of what waits could show an invoice that was decided halfway."""
+    Store(conn).see_as(ADA)
+    before = conn.execute(PRICES).fetchall()
+    owner.execute("UPDATE public.shipments SET agreed_price = 1")
+    assert conn.execute(PRICES).fetchall() == before
+
+
 def test_the_settings_are_gone_after_an_error(conn: Connection) -> None:
     Store(conn).see_as(ADA)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):

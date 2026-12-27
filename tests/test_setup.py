@@ -139,7 +139,10 @@ def test_the_login_reads_nothing_else(owner: Connection, login: Connection) -> N
         "CREATE TEMPORARY TABLE mine (note text)",
         "CREATE SCHEMA mine",
         "CREATE FUNCTION public.mine() RETURNS int RETURN 1",
-        "SET ROLE tester",
+        "SET ROLE pg_read_all_data",
+        "SELECT lo_create(0)",
+        "SELECT lo_creat(-1)",
+        "SELECT lo_from_bytea(0, 'x')",
     ],
 )
 def test_postgres_refuses(owner: Connection, login: Connection, statement: str) -> None:

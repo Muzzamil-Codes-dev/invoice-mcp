@@ -9,10 +9,9 @@ from invoice_mcp.passes import ADDRESS, ISSUER
 from invoice_mcp.people import TOOLS
 from invoice_mcp.server import create_app
 from invoice_mcp.tools import ONLY_YOURS
-from tests.conftest import signed
+from tests.conftest import HEADERS, send, signed
 
 SIGN_IN_INFORMATION = "http://127.0.0.1:8020/.well-known/oauth-protected-resource/mcp"
-HEADERS = {"Accept": "application/json, text/event-stream"}
 
 
 @pytest.fixture
@@ -41,11 +40,8 @@ def answer(response: Response) -> Any:
 
 
 def test_it_has_a_tool_for_every_name_that_a_job_may_use(client: TestClient) -> None:
-    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-    headers = HEADERS | {"Authorization": f"Bearer {signed()}"}
-    offered = client.post("/mcp", json=call, headers=headers).json()["result"]["tools"]
-    # Accounts may use every tool. The one to suggest comes with task 6.
-    assert {tool["name"] for tool in offered} == TOOLS - {"suggest"}
+    offered = send(client, {}, {"jobs": ["accounts"]}, "tools/list")["tools"]
+    assert {tool["name"] for tool in offered} == TOOLS  # Accounts may use every tool
 
 
 def test_the_next_pass_counts_at_once(client: TestClient) -> None:

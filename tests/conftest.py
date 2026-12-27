@@ -13,12 +13,14 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, generate_private_key
 from invoice_intake.store import Connection, connect, create_database, migrate
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from starlette.testclient import TestClient
 
 from invoice_mcp.passes import ADDRESS, ISSUER
 from invoice_mcp.setup import LOGIN, setup
 
 TEST_URL = os.environ.get("INVOICE_MCP_TEST_URL", "postgresql://localhost/invoice_mcp_test")
 PASSWORD = "only-for-the-tests"
+HEADERS = {"Accept": "application/json, text/event-stream"}
 NOBODY_HOME = "postgresql://invoice_assistant@127.0.0.1:9/invoice_mcp_test"
 
 KEY = generate_private_key(public_exponent=65537, key_size=2048)
@@ -51,6 +53,15 @@ def signed(key: RSAPrivateKey = KEY, kid: str = "test", **changes: Any) -> str:
     """PyJWT's own `encode` refuses some wrong types, so this signs the bytes as they are."""
     body = json.dumps(claims(**changes)).encode()
     return jwt.PyJWS().encode(body, key, algorithm="RS256", headers={"kid": kid})
+
+
+def send(client: TestClient, params: Any, who: dict[str, Any], method: str = "tools/call") -> Any:
+    """One message of someone with a good pass, and what comes back."""
+    sent = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    headers = HEADERS | {"Authorization": f"Bearer {signed(**who)}"}
+    response = client.post("/mcp", json=sent, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
 
 
 def published(key: RSAPrivateKey = KEY, **changes: Any) -> dict[str, Any]:
@@ -138,8 +149,9 @@ def owner() -> Iterator[Connection]:
         conn.execute("DROP SCHEMA IF EXISTS assistant CASCADE")
         conn.execute("DROP SCHEMA public CASCADE")
         conn.execute("CREATE SCHEMA public")
-        # As in a new database. Setup takes this away, and it is not part of a schema.
+        # As in a new database. Setup takes these away, and they are not part of a schema of ours.
         conn.execute("GRANT TEMPORARY ON DATABASE invoice_mcp_test TO PUBLIC")
+        conn.execute("GRANT EXECUTE ON FUNCTION lo_create, lo_creat, lo_from_bytea TO PUBLIC")
         migrate(conn)
         yield conn
 

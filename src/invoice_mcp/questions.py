@@ -1,4 +1,5 @@
-"""What the tools ask the views. Every question is fixed text, and values are passed separately.
+"""What the tools ask the views, and the one thing they save. Every question is fixed text, and
+values are passed separately.
 
 Nothing here looks at who is asking: the views show only what this person may see. A question for
 a list fetches one row more than is shown, so that the tool can say whether there are more.
@@ -12,6 +13,8 @@ from typing import Any
 
 from invoice_intake.store import Connection
 from psycopg.rows import dict_row
+
+from invoice_mcp.people import Person
 
 MOST = 50  # rows in one list
 
@@ -91,11 +94,15 @@ def reasons(conn: Connection, document_id: int) -> list[Row]:
 
 
 def matching_invoices(conn: Connection, **filters: Any) -> list[int]:
-    """The ids, newest first. A filter that is None does not count."""
+    """The ids, newest first. A filter that is None does not count.
+
+    `shown_number` is for a number so long that the view cuts it. What people can copy from an
+    answer is then only the part that was shown."""
     rows = _rows(
         conn,
         """SELECT id FROM assistant.invoices
-           WHERE (%(number_key)s::text IS NULL OR number_key = %(number_key)s)
+           WHERE (%(number_key)s::text IS NULL OR number_key = %(number_key)s
+                  OR number = %(shown_number)s::text)
              AND (%(carrier)s::text IS NULL OR carrier_id = %(carrier)s)
              AND (%(shipment_key)s::text IS NULL OR id IN (
                      SELECT invoice_id FROM assistant.invoice_lines
@@ -136,6 +143,26 @@ def shipment(conn: Connection, key: str) -> Row | None:
 def carrier_exists(conn: Connection, carrier: str) -> bool:
     question = "SELECT id FROM assistant.carriers WHERE id = %(carrier)s"
     return bool(_rows(conn, question, {"carrier": carrier}))
+
+
+def looks_like_an_account(conn: Connection, typed: str) -> bool:
+    """Whether the views would hide it for its shape alone. Never whether it is one we know."""
+    question = "SELECT assistant.holds_account(%(typed)s, '{}') AS it_does"
+    [row] = _rows(conn, question, {"typed": typed})
+    return bool(row["it_does"])
+
+
+# Suggestions
+
+
+def save_suggestion(
+    conn: Connection, document_id: int, action: str, why: str, person: Person
+) -> None:
+    conn.execute(
+        """INSERT INTO assistant.suggestions (document_id, action, why, person_id, person_name)
+           VALUES (%s, %s, %s, %s, %s)""",
+        (document_id, action, why, person.id, person.name),
+    )
 
 
 # Counts, of the documents that arrived from the first moment up to the second

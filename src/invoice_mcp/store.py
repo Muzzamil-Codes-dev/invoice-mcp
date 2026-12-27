@@ -20,8 +20,14 @@ LONGEST_QUESTION = 10  # seconds for one statement
 
 def connect(url: str) -> Connection:
     """As our own login and no other. With the owner's address everything would work too, but
-    without the limits. Not in autocommit, so the first statement opens a transaction."""
-    options = f"-c statement_timeout={int(LONGEST_QUESTION * 1000)}"
+    without the limits. Not in autocommit, so the first statement opens a transaction.
+
+    "Repeatable read" makes every question in it see the same moment. Otherwise an invoice that
+    is decided halfway could still be in the list of what waits."""
+    options = (
+        f"-c statement_timeout={int(LONGEST_QUESTION * 1000)}"
+        " -c default_transaction_isolation=repeatable\\ read"
+    )
     conn = psycopg.connect(url, connect_timeout=LONGEST_WAIT, options=options)
     who = conn.execute("SELECT session_user").fetchone()
     if who != (LOGIN,):

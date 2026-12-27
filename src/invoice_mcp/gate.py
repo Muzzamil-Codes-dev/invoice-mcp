@@ -8,7 +8,7 @@ import functools
 import logging
 import traceback
 from collections import defaultdict, deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Set
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -36,6 +36,7 @@ MOST_CONNECTIONS = 20  # Postgres takes 100 by default, and the invoice page nee
 # as streams that stay open, and one person could open as many of those as they like.
 PASSED_ON = ("initialize", "server/discover", "ping")
 
+WRONG_INPUT = "The input does not fit this tool. Check what it takes."
 FAILED = "The server could not answer. Please try again later."
 
 type Answer = dict[str, Any]
@@ -51,6 +52,9 @@ class Why(StrEnum):
     JOB = "job"
     INPUT = "input"
     NOT_FOUND = "not_found"
+    NOT_WAITING = "not_waiting"
+    NEEDS_CORRECTION = "needs_correction"
+    BANK = "bank"
     ERROR = "error"
 
 
@@ -118,8 +122,9 @@ def _report(what: str, error: Exception) -> None:
 
 
 class Gate:
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, takes: Mapping[str, Set[str]]) -> None:
         self._database_url = database_url
+        self._takes = takes  # for each tool the names of its inputs
         self._calls = Limit(CALLS_A_MINUTE, seconds=60)
         self._suggestions = Limit(SUGGESTIONS_AN_HOUR, seconds=3600)
         self._speed_rows = Limit(1, seconds=60)  # or the log itself could be flooded
@@ -244,7 +249,14 @@ class Gate:
             tools = [tool for tool in offered["tools"] if allowed(person, tool["name"])]
             return offered | {"tools": tools}
 
+        asked = ctx.params or {}
+
         async def run_tool() -> Answer:
+            # The toolkit drops a name it does not know, such as "carier", without a word. Then a
+            # whole list would look like the answer to a narrower question.
+            values = asked.get("arguments")
+            if isinstance(values, dict) and not values.keys() <= self._takes[asked["name"]]:
+                raise Refused(Why.INPUT, WRONG_INPUT)
             call = current_call()
             result: HandlerResult = None
             try:
@@ -258,10 +270,10 @@ class Gate:
             if call.started:
                 raise TypeError("the tool answered in a shape the toolkit cannot send")
             # Not the toolkit's own message, because that shows names from inside.
-            raise Refused(Why.INPUT, "The input does not fit this tool. Check what it takes.")
+            raise Refused(Why.INPUT, WRONG_INPUT)
 
         try:
-            return await self.answer(person, (ctx.params or {}).get("name"), run_tool)
+            return await self.answer(person, asked.get("name"), run_tool)
         except Refused as refusal:
             content = [{"type": "text", "text": refusal.message}]
             said = {"content": content, "isError": True, "resultType": "complete"}

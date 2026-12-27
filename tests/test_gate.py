@@ -24,8 +24,7 @@ from invoice_mcp.passes import ADDRESS
 from invoice_mcp.people import Job, Person
 from invoice_mcp.server import create_app
 from invoice_mcp.store import connect
-from tests.conftest import NOBODY_HOME, signed
-from tests.test_server import HEADERS
+from tests.conftest import HEADERS, NOBODY_HOME, send, signed
 
 ADA = Person("1b2c", "Ada Lind", Job.ACCOUNTS, None, "demo")
 OLU: dict[str, Any] = {"sub": "olu", "name": "Olu Hart", "jobs": ["operations"]}
@@ -94,14 +93,6 @@ def client(keys_url: str, login_url: str, owner: Connection) -> Iterator[TestCli
     app = create_app(keys_url=keys_url, database_url=login_url, tools=MADE_UP)
     with TestClient(app, base_url="http://127.0.0.1:8020") as client:
         yield client
-
-
-def send(client: TestClient, params: Any, who: dict[str, Any], method: str = "tools/call") -> Any:
-    sent = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    headers = HEADERS | {"Authorization": f"Bearer {signed(**who)}"}
-    response = client.post("/mcp", json=sent, headers=headers)
-    assert response.status_code == 200, response.text
-    return response.json()["result"]
 
 
 def call(client: TestClient, tool: str, who: dict[str, Any] | None = None, **values: Any) -> Any:
@@ -333,7 +324,7 @@ async def test_someone_who_hangs_up_still_has_a_row(login_url: str, owner: Conne
         return {}
 
     with anyio.move_on_after(0.01):
-        await Gate(login_url).answer(ADA, "list_waiting", slow)
+        await Gate(login_url, {}).answer(ADA, "list_waiting", slow)
     assert outcomes(owner) == [("list_waiting", "answered", None)]
 
 
@@ -368,7 +359,7 @@ async def test_a_crowd_does_not_use_up_the_connections(
         with contextlib.suppress(Refused):
             await crowded.answer(ADA, tool, run)
 
-    crowded = Gate(login_url)
+    crowded = Gate(login_url, {})
     async with anyio.create_task_group() as crowd:
         for _ in range(50):
             crowd.start_soon(ask)

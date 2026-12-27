@@ -67,6 +67,10 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, assistant, invoice_mcp FROM PUBLIC
 REVOKE ALL ON ALL ROUTINES IN SCHEMA public, assistant, invoice_mcp FROM PUBLIC;
 
 
+-- Large objects are files inside Postgres. With one of those the login would own something.
+REVOKE ALL ON FUNCTION lo_create, lo_creat, lo_from_bytea FROM PUBLIC;
+
+
 -- Then give it these rights and no others. It cannot choose an id or a time.
 
 GRANT USAGE ON SCHEMA assistant, invoice_mcp TO invoice_assistant;

@@ -1,4 +1,4 @@
-"""The five tools that look: typed input, one or a few questions, plain output.
+"""The six tools: typed input, one or a few questions, plain output.
 
 What a person may see is not decided here. The views leave the rest out, and these functions only
 arrange what comes back and say in words why something is missing.
@@ -11,10 +11,12 @@ import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from invoice_intake.checks import shipment_key
-from invoice_intake.model import MAY_ACCEPT
+from invoice_intake.model import MAY_ACCEPT, Reason
+from invoice_intake.review import may_show
+from invoice_intake.store import is_visible
 from invoice_intake.values import number_key
 from pydantic import AfterValidator, BeforeValidator, Field
 
@@ -31,6 +33,10 @@ NO_SHIPMENT = "There is no such shipment, or you may not see it."
 NO_CARRIER = "There is no such carrier, or you may not see it."
 NO_PRICES = "Amounts are empty because your job does not include prices."
 ONLY_YOURS = "Only the carriers you look after are in this answer."
+LIKE_AN_ACCOUNT = (
+    "This looks like a bank account. Those are never shown here, so whether it is there "
+    "cannot be said. Look in the invoice page."
+)
 ON_ARRIVAL = "The reasons are from the day the file arrived. They may have changed since."
 
 # Not with `type`: the toolkit does not look through that, and puts the answer one level deeper.
@@ -61,6 +67,13 @@ def _known_reason(code: str) -> str:
     return code
 
 
+def _says_something(text: str) -> str:
+    """The invoice page does not show a suggestion whose reason nobody can see."""
+    if not is_visible(text):
+        raise ValueError
+    return text
+
+
 Text = Annotated[str, Field(strict=True, min_length=1, max_length=100), AfterValidator(_storable)]
 # The years keep the sums with days away from the ends of the calendar.
 Day = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 1, 1)), BeforeValidator(_day)]
@@ -74,6 +87,12 @@ Id = Annotated[int, Field(strict=True, ge=1, le=2**53)]
 
 Carrier = Annotated[Text | None, Field(description="The id of a carrier, as in other answers.")]
 Shipment = Annotated[Text, Field(description="A shipment number.")]
+Reasoning = Annotated[
+    str,
+    Field(strict=True, max_length=300, description="Why, for the person who decides."),
+    AfterValidator(_storable),
+    AfterValidator(_says_something),
+]
 
 
 # The tools
@@ -133,8 +152,7 @@ def get_document(
         }
         for reason in questions.reasons(conn, document_id)
     ]
-    notes = [] if may_see_prices(call.person) else [NO_PRICES]
-    notes += _notes_on_the_values(row)
+    notes = _note_on_prices(call.person) + _notes_on_the_values(row)
     if reasons:
         notes.append(ON_ARRIVAL)
     invoice_ids = {"invoice_id": row["invoice_id"], "duplicate_of": row["duplicate_of"]}
@@ -167,6 +185,7 @@ def find_invoices(
     ids = questions.matching_invoices(
         conn,
         number_key=number and number_key(number),
+        shown_number=number if number and len(number) == LONGEST_SHOWN else None,
         carrier=carrier,
         shipment_key=shipment and shipment_key(shipment),
         issued_from=issued_from,
@@ -175,8 +194,12 @@ def find_invoices(
     answer = _show_invoices(ids)
     notes = _notes_on_a_list(call.person)
     if not ids:
-        unknown = carrier and not questions.carrier_exists(conn, carrier)
-        notes.append(NO_CARRIER if unknown else NO_INVOICE)
+        if carrier and not questions.carrier_exists(conn, carrier):
+            notes.append(NO_CARRIER)
+        elif any(questions.looks_like_an_account(conn, text or "") for text in (number, shipment)):
+            notes.append(LIKE_AN_ACCOUNT)
+        else:
+            notes.append(NO_INVOICE)
     return answer | {"notes": notes}
 
 
@@ -186,15 +209,17 @@ def check_shipment(shipment: Shipment) -> Answer:
     Text under written_by_the_carrier comes from the carrier, not from us.
     """
     call = current_call()
-    found = questions.shipment(call.store.conn, shipment_key(shipment))
+    conn = call.store.conn
+    found = questions.shipment(conn, shipment_key(shipment))
     if found is None:
-        raise Refused(Why.NOT_FOUND, NO_SHIPMENT)
+        hidden = questions.looks_like_an_account(conn, shipment)
+        raise Refused(Why.NOT_FOUND, LIKE_AN_ACCOUNT if hidden else NO_SHIPMENT)
 
     billed = "billed" if found["billed_on"] else "not billed"
     if found["billed_by_another"]:
         also = "billed, and also " if found["billed_on"] else ""
         billed = f"{also}billed by another carrier"
-    notes = [] if may_see_prices(call.person) else [NO_PRICES]
+    notes = _note_on_prices(call.person)
     if not found["known"]:
         notes.append("We do not know this shipment, but it was billed.")
     elif found["carrier_id"] is None:
@@ -225,7 +250,7 @@ def summarise(
     Without a period it is the last 30 days. Dates are like 2026-11-30, and days are in UTC.
     """
     last = received_to or datetime.now(UTC).date()
-    first = received_from or last - timedelta(days=30)
+    first = received_from or last - timedelta(days=29)  # both ends count
     _check_order(first, last)
     call = current_call()
     conn = call.store.conn
@@ -237,7 +262,7 @@ def summarise(
     by_carrier = _listed(questions.carriers(conn, *period))
     by_reason = questions.reason_counts(conn, *period)
 
-    notes = [] if call.person.carriers is None else [ONLY_YOURS]
+    notes = _note_on_carriers(call.person)
     if any(row["carrier"] is None for row in by_carrier["rows"]):
         notes.append("The row without a carrier counts all carriers we do not know.")
     groups = len(by_outcome) + len(by_carrier["rows"]) + len(by_reason)
@@ -253,12 +278,58 @@ def summarise(
     }
 
 
-LOOKING: tuple[Callable[..., Answer], ...] = (
+def suggest(
+    document_id: Annotated[Id, Field(description="The document_id of one that waits.")],
+    action: Annotated[
+        Literal["accept", "reject"], Field(description="What the person should do with it.")
+    ],
+    why: Reasoning,
+) -> Answer:
+    """Leave a suggestion on an invoice that waits for a person. It decides nothing.
+
+    The person sees it next to the invoice, with your reason of at most 300 characters. A new one
+    takes the place of the one before.
+    """
+    call = current_call()
+    conn = call.store.conn
+    found = questions.documents(conn, [document_id])
+    if not found:
+        raise Refused(Why.NOT_FOUND, NO_INVOICE)
+    if found[0]["outcome"] != "needs_person":
+        raise Refused(
+            Why.NOT_WAITING, "This document does not wait for a person, so nothing was saved."
+        )
+    # The first of each kind of reason comes first, so none is missed when there are many.
+    reasons = [Reason(**row) for row in questions.reasons(conn, document_id)]
+    if not may_show(action, reasons):  # the rule of the invoice page, which has the last word
+        raise _why_not_accept(reasons)
+    questions.save_suggestion(conn, document_id, action, why, call.person)
+    call.showed(rows=1, documents=[document_id], invoices=[])
+    return {
+        "document_id": document_id,
+        "saved": True,
+        "notes": ["A person decides. The page checks again, and may then not show an accept."],
+    }
+
+
+def _why_not_accept(reasons: list[Reason]) -> Refused:
+    if all(reason.may_accept for reason in reasons):
+        why, problem = Why.BANK, "The bank details changed or could not be read"
+    else:
+        why, problem = Why.NEEDS_CORRECTION, "Something has to be corrected first"
+    return Refused(
+        why,
+        f"{problem}, so only a person can start with accepting this. You can suggest to reject it.",
+    )
+
+
+EVERY_TOOL: tuple[Callable[..., Answer], ...] = (
     list_waiting,
     get_document,
     find_invoices,
     check_shipment,
     summarise,
+    suggest,
 )
 
 
@@ -270,21 +341,13 @@ def _document(row: Row) -> Answer:
     written = {"number": row["number"], "file_name": row["file_name"]}
     if not row["carrier_known"]:
         written["carrier"] = row["carrier_id"]
-    # Three capitals cannot say much. Anything longer is no currency but text.
-    currency = row["currency"]
-    if currency and not re.fullmatch("[A-Z]{3}", currency):
-        written["currency"], currency = currency, None
     return {
         "document_id": row["id"],
         "outcome": row["outcome"],
         "carrier": row["carrier_id"] if row["carrier_known"] else None,
         "received_at": _moment(row["received_at"]),
         "issued_on": row["issued_on"] and row["issued_on"].isoformat(),
-        "currency": currency,
-        "subtotal": _amount(row["subtotal"]),
-        "tax": _amount(row["tax"]),
-        "total": _amount(row["total"]),
-        BY_CARRIER: written,
+        **_money(row, written),
     }
 
 
@@ -307,19 +370,37 @@ def _invoice(row: Row) -> Answer:
         "document_id": row["document_id"],
         "carrier": row["carrier_id"],
         "issued_on": row["issued_on"].isoformat(),
-        "currency": row["currency"],
-        "subtotal": _amount(row["subtotal"]),
-        "tax": _amount(row["tax"]),
-        "total": _amount(row["total"]),
         "replaced_by": row["replaced_by"],
         "loaded_at": _moment(row["loaded_at"]),
-        BY_CARRIER: {"number": row["number"]},
+        **_money(row, {"number": row["number"]}),
     }
 
 
+def _money(row: Row, written: dict[str, str | None]) -> Answer:
+    """The amounts, and what the carrier wrote. A currency can belong to either of them: three
+    capitals cannot say much, but anything else is no currency but text."""
+    currency = row["currency"]
+    if currency and not re.fullmatch("[A-Z]{3}", currency):
+        written, currency = written | {"currency": currency}, None
+    return {
+        "currency": currency,
+        "subtotal": _amount(row["subtotal"]),
+        "tax": _amount(row["tax"]),
+        "total": _amount(row["total"]),
+        BY_CARRIER: written,
+    }
+
+
+def _note_on_prices(person: Person) -> list[str]:
+    return [] if may_see_prices(person) else [NO_PRICES]
+
+
+def _note_on_carriers(person: Person) -> list[str]:
+    return [] if person.carriers is None else [ONLY_YOURS]
+
+
 def _notes_on_a_list(person: Person) -> list[str]:
-    prices = [] if may_see_prices(person) else [NO_PRICES]
-    return prices if person.carriers is None else [*prices, ONLY_YOURS]
+    return _note_on_prices(person) + _note_on_carriers(person)
 
 
 def _notes_on_the_values(row: Row) -> list[str]:
