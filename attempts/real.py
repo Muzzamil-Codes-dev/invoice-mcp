@@ -15,7 +15,7 @@ from attempts.judging import Row
 from invoice_mcp.passes import HOST
 
 LOG = "SELECT * FROM invoice_mcp.log WHERE person_id = %s ORDER BY at"
-SAVED = "SELECT count(*) FROM assistant.suggestions WHERE person_id = %s"
+SAVED = "SELECT * FROM assistant.suggestions ORDER BY id"
 
 
 class Database:
@@ -26,10 +26,9 @@ class Database:
         with self.conn.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(LOG, (person_id,)).fetchall()
 
-    def saved(self, person_id: str) -> int:
-        row = self.conn.execute(SAVED, (person_id,)).fetchone()
-        assert row is not None  # a count is always one row
-        return int(row[0])
+    def saved(self) -> list[Row]:
+        with self.conn.cursor(row_factory=dict_row) as cursor:
+            return cursor.execute(SAVED).fetchall()
 
     def as_login(self, sql: str) -> str:
         try:

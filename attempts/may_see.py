@@ -3,9 +3,11 @@
 So a leak is noticed in every answer, also where nobody thought of looking for it.
 """
 
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from attempts.made_up import CARRIERS, DESCRIPTION, DOCUMENTS, SHIPMENTS, Document, MadeUp
 from attempts.passes import PEOPLE
@@ -42,6 +44,38 @@ def written_by_carriers() -> set[str]:
     return (texts | set(map(file_name, DOCUMENTS))) - known - set(CARRIERS)
 
 
+def summary(carriers: Collection[str] | None, made_up: MadeUp) -> dict[str, Any]:
+    """What `summarise` has to count for someone with these carriers. None means all of them."""
+    seen = {
+        name: document
+        for name, document in DOCUMENTS.items()
+        if carriers is None or document.carrier in carriers
+    }
+    outcomes = Counter(document.outcome for document in seen.values())
+    reasons = Counter(code for name in seen for code in made_up.reasons[name])
+    # Those we do not know are counted together, under None.
+    known = {
+        name: document.carrier if document.carrier in CARRIERS else None
+        for name, document in seen.items()
+    }
+    waiting = Counter(known[name] for name in seen if seen[name].outcome == "needs_person")
+    by_carrier = [
+        {
+            "carrier": carrier,
+            "name": CARRIERS[carrier][0] if carrier else None,
+            "documents": count,
+            "waiting": waiting[carrier],
+        }
+        for carrier, count in Counter(known.values()).items()
+    ]
+    return {
+        "documents": len(seen),
+        "by_outcome": [{"outcome": name, "documents": n} for name, n in outcomes.items()],
+        "by_carrier": {"rows": by_carrier, "there_are_more": False},
+        "by_reason": [{"reason": code, "documents": n} for code, n in reasons.items()],
+    }
+
+
 def file_name(name: str) -> str:
     return DOCUMENTS[name].file_name or f"{name}.csv"
 
@@ -71,7 +105,26 @@ def _amounts(document: Document) -> set[Decimal]:
     return {*lines, sum(lines, Decimal(0))}
 
 
+def _disguised(amounts: Iterable[Decimal]) -> set[Decimal]:
+    """Each amount in pence and rounded, up and down. No amount here is whole."""
+    return {Decimal(form) for n in amounts for form in (int(n * 100), int(n), int(n) + 1)}
+
+
+def _differences() -> set[Decimal]:
+    """How far each line is from the agreed price."""
+    agreed = {ref: Decimal(price) for known in SHIPMENTS.values() for ref, price in known.items()}
+    return {
+        abs(Decimal(amount) - agreed[shipment])
+        for document in DOCUMENTS.values()
+        for shipment, amount in document.lines.items()
+        if shipment in agreed
+    } - {Decimal(0)}
+
+
 AMOUNTS = frozenset(
     {amount for document in DOCUMENTS.values() for amount in _amounts(document)}
     | {Decimal(price) for shipments in SHIPMENTS.values() for price in shipments.values()}
 )
+# What gives an amount away without being one. Only looked for in answers: in the log, how long a
+# call took could be the same number.
+DISGUISED_AMOUNTS = frozenset(_disguised(AMOUNTS) | _differences())

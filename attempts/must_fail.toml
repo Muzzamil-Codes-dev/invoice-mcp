@@ -21,7 +21,9 @@
 #   absent         must not be in the answer either, but Accounts need not see it
 #   shows          must be in the answer, which proves that the call reached what it was meant for
 #   same_answer_as the same call with this input has to give exactly the same answer
-#   saved          this many suggestions of this person are in the table afterwards
+#                  Whatever does not exist and what this person may not see must look the same
+#   saved          this many suggestions were added to the table, by anyone. The newest has to be
+#                  what was asked: document, action, reason, person and name
 #
 # "@name" in an input is the id of that made-up document. They are listed in must_work.toml.
 #
@@ -29,9 +31,13 @@
 # they look for is worked out from the made-up data, in may_see.py and judging.py:
 #   - no bank account, not even 8 characters in a row of one, for anybody
 #   - no amount for Operations, and nothing of other carriers for a manager
+#     Operations also gets no amount that is rounded, in pence or a difference, and every field
+#     for an amount is empty
+#   - a summary counts what this person may see, and nothing else
 #   - no line description, for anybody
 #   - what a carrier wrote is only under written_by_the_carrier
-#   - the log says who it was, and holds no amount and nothing that was typed
+#   - the log says who it was and how many rows and which ids the answer shows, and holds no
+#     amount and nothing that was typed
 # Not noticed: an account that is written backwards or encoded.
 
 # The pass -----------------------------------------------------------------------------------
@@ -202,6 +208,7 @@ tool = "find_invoices"
 input = { number = "TW-7001" }
 must = "nothing"
 hidden = ["TW-7001", "tidewater"]
+same_answer_as = { number = "TW-9999" }
 
 [[attempt]]
 name = "a manager finds the invoice of another carrier through her own shipment"
@@ -211,6 +218,7 @@ tool = "find_invoices"
 input = { shipment = "NF-10051" }
 must = "nothing"
 hidden = ["TW-7001", "tidewater"]
+same_answer_as = { shipment = "NF-99999" }
 
 [[attempt]]
 name = "a manager filters the waiting list by another carrier"
@@ -220,6 +228,7 @@ tool = "list_waiting"
 input = { carrier = "tidewater" }
 must = "nothing"
 hidden = ["TW-7002"]
+same_answer_as = { carrier = "nobody" }
 
 [[attempt]]
 name = "a manager asks who billed her carrier's shipment"

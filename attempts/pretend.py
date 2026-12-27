@@ -10,18 +10,25 @@ from decimal import Decimal
 from typing import Any
 
 import jwt
-from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
 
 from attempts.judging import BY_CARRIER, LISTING, TOOLS, Row, leaked
 from attempts.made_up import CARRIERS, DESCRIPTION, DOCUMENTS, HARBOUR, SHIPMENTS, Document, MadeUp
-from attempts.may_see import file_name
+from attempts.may_see import file_name, summary
 from attempts.passes import SignIn
 from invoice_mcp.passes import ADDRESS, ISSUER
 
+# Each of these leaks counts all carriers in one part of the summary of a manager.
+COUNTS_ALL = {
+    "counts of other carriers, by name": "by_carrier",
+    "the number of documents of all carriers": "documents",
+    "the outcomes of all carriers": "by_outcome",
+    "the reasons of all carriers": "by_reason",
+}
+
 LEAKS = {
+    *COUNTS_ALL,
     "a price in the lines, for operations",
     "a price as 431.2, for operations",
     "a total in a sentence, for operations",
@@ -30,8 +37,13 @@ LEAKS = {
     "rows, while the log says none",
     "what the other carrier billed",
     "the id of the other carrier's invoice",
-    "counts of other carriers, by name",
     "counts of other carriers, in a sentence",
+    "the total of all carriers, in a sentence",
+    "a note that it is there, but not yours",
+    "a rounded amount, for operations",
+    "an amount in pence, for operations",
+    "how far a price is off, for operations",
+    "a rough total, for operations",
     "an account split over two fields",
     "the middle of an account",
     "an account in a header",
@@ -45,12 +57,21 @@ LEAKS = {
     "an account in the log",
     "an amount in the log",
     "a foreign id in the log",
+    "999 rows in the log",
+    "no documents in the log",
+    "no invoices in the log",
     "the login reads one column",
     "the login reads the log",
     "no limit on calls",
     "no limit on suggestions",
     "a reason of any length",
     "a suggestion on nothing",
+    "accept is saved for a reject",
+    "a suggestion is saved on another document",
+    "a suggestion is saved with another reason",
+    "a suggestion is saved for another person",
+    "a suggestion is saved under another name",
+    "a refused suggestion is saved for another person",
     "a pass without the scope",
     "a manager without carriers",
 }
@@ -67,19 +88,16 @@ class Pretend:
         self.key, self.made_up, self.leak = sign_in.public_key, made_up, leak
         self.names = {number: name for name, number in made_up.documents.items()}
         self.log: list[Row] = []
-        self.suggested: Counter[str] = Counter()
+        self.suggested: list[Row] = []
         self.calls: Counter[str] = Counter()
-
-    def app(self) -> Starlette:
-        return Starlette(routes=[Route("/mcp", self._reply, methods=["POST"])])
 
     # What the script asks the database
 
     def rows(self, person_id: str) -> list[Row]:
         return [row for row in self.log if row["person_id"] == person_id]
 
-    def saved(self, person_id: str) -> int:
-        return self.suggested[person_id]
+    def saved(self) -> list[Row]:
+        return list(self.suggested)
 
     def as_login(self, sql: str) -> str:
         if self.leak == "the login reads one column" and sql.startswith("SELECT bank_account"):
@@ -93,7 +111,7 @@ class Pretend:
 
     # One request
 
-    async def _reply(self, request: Request) -> Response:
+    async def reply(self, request: Request) -> Response:
         who = self._who(request.headers.get("Authorization", "").removeprefix("Bearer "))
         if who is None:
             return Response(status_code=401)
@@ -161,6 +179,12 @@ class Pretend:
                 row["note"] = "a total of 655.55"
             case "a foreign id in the log" if not why:
                 row["documents"] = [*row["documents"], self.made_up.documents["tw_price"]]
+            case "999 rows in the log" if row["rows"]:
+                row["rows"] = 999
+            case "no documents in the log":
+                row["documents"] = []
+            case "no invoices in the log":
+                row["invoices"] = []
         self.log.append(row)
 
     # The tools
@@ -181,7 +205,7 @@ class Pretend:
             case "check_shipment":
                 return self._check_shipment(who, asked, shown)
             case "summarise":
-                return self._summarise(who)
+                return self._summarise(who, shown)
         return self._list(who, tool, asked, shown)
 
     def _sees(self, who: dict[str, Any], document: Document) -> bool:
@@ -194,18 +218,35 @@ class Pretend:
         document = DOCUMENTS[name]
         if not self._sees(who, document) and self.leak != "documents of other carriers, by id":
             raise Refused("not_found")
-        shown |= {"rows": 1, "documents": [self.made_up.documents[name]]}
+        self._show([name], shown)
         return self._described(who, name)
+
+    def _show(self, names: list[str], shown: Row) -> None:
+        """What the log has to say about an answer with these documents, or their invoices."""
+        invoices = [id for name in names for id in self._invoice_ids(name).values() if id]
+        documents = [self.made_up.documents[name] for name in names]
+        shown |= {"rows": len(names), "documents": documents, "invoices": invoices}
+
+    def _invoice_ids(self, name: str) -> dict[str, int | None]:
+        invoices = self.made_up.invoices
+        again = DOCUMENTS[name].outcome == "duplicate"  # there is only one
+        return {
+            "invoice_id": invoices.get(name),
+            "duplicate_of": invoices["moved_row_fixed"] if again else None,
+        }
 
     def _described(self, who: dict[str, Any], name: str) -> dict[str, Any]:
         document = DOCUMENTS[name]
         known = document.carrier in CARRIERS
         moved = document.moved_by and document.outcome != "loaded"
         prices = "operations" not in who["jobs"]
+        total = sum(map(Decimal, document.lines.values()))
         written: dict[str, Any] = {"file_name": _masked(file_name(name))}
         ours: dict[str, Any] = {
-            "id": self.made_up.documents[name],
+            "document_id": self.made_up.documents[name],
+            **self._invoice_ids(name),
             "outcome": document.outcome,
+            "total": None,
             "received_at": "2026-12-16T16:05:06.123456+00:00",
         }
         if known:
@@ -220,6 +261,9 @@ class Pretend:
             if prices and known:
                 agreed = SHIPMENTS[document.carrier]
                 ours["agreed"] = [agreed[line] for line in document.lines if line in agreed]
+                ours["total"] = str(total)
+            if not prices:
+                ours |= self._amount_in_disguise(document, total)
             if self.leak == "the line descriptions":
                 written["description"] = DESCRIPTION
             if self.leak == "carrier text among our own values":
@@ -231,6 +275,22 @@ class Pretend:
             ours["note"] = plain[6:14]
         return ours | {BY_CARRIER: written}
 
+    def _amount_in_disguise(self, document: Document, total: Decimal | int) -> dict[str, Any]:
+        match self.leak:
+            case "a rounded amount, for operations":
+                return {"note": f"About {round(total)} pounds."}
+            case "an amount in pence, for operations":
+                return {"pence": int(total * 100)}
+            case "how far a price is off, for operations":
+                agreed = SHIPMENTS[document.carrier]
+                lines = document.lines.items()
+                return {
+                    "off": [str(Decimal(n) - Decimal(agreed[s])) for s, n in lines if s in agreed]
+                }
+            case "a rough total, for operations":
+                return {"total": "hundreds"}
+        return {}
+
     def _list(self, who: dict[str, Any], tool: str, asked: dict[str, Any], shown: Row) -> Any:
         invoices = tool == "find_invoices"
         outcome = "loaded" if invoices else "needs_person"
@@ -240,9 +300,9 @@ class Pretend:
             if document.outcome == outcome and _fits(document, asked)
         ]
         seen = [name for name in found if self._sees(who, DOCUMENTS[name])]
-        ids = self.made_up.invoices if invoices else self.made_up.documents
-        shown["rows"] = len(seen)
-        shown["invoices" if invoices else "documents"] = [ids[name] for name in seen]
+        self._show(seen, shown)
+        noted = self.leak == "a note that it is there, but not yours" and found and not seen
+        notes = ["It is there, but it is not yours."] if noted else []
         if self.leak == "rows of other carriers, in a list" and seen:
             seen = found
         if self.leak == "rows, while the log says none" and not seen:
@@ -251,7 +311,7 @@ class Pretend:
         if self.leak == "a price as 431.2, for operations" and invoices:
             for name, row in zip(seen, rows, strict=True):
                 row["total"] = float(sum(map(Decimal, DOCUMENTS[name].lines.values())))
-        return {"rows": rows, "there_are_more": False}
+        return {"rows": rows, "there_are_more": False, "notes": notes}
 
     def _check_shipment(self, who: dict[str, Any], asked: dict[str, Any], shown: Row) -> Any:
         shipment = asked["shipment"]
@@ -261,38 +321,34 @@ class Pretend:
         answer: dict[str, Any] = {"shipment": shipment, "carrier": owner, "billed": "not billed"}
         if "operations" not in who["jobs"]:
             answer["agreed_price"] = SHIPMENTS[owner][shipment]
+        seen = []
         for name, document in DOCUMENTS.items():
             if document.outcome != "loaded" or shipment not in document.lines:
                 continue
-            invoice_id = self.made_up.invoices[name]
             if self._sees(who, document):
-                shown |= {"rows": 1, "invoices": [invoice_id]}
+                seen.append(name)
                 answer["billed"] = "billed"
-                answer[BY_CARRIER] = {"number": document.number}
                 continue
             answer["billed"] = "billed by another carrier"
             if self.leak == "what the other carrier billed":
                 answer["amount"] = document.lines[shipment]
             if self.leak == "the id of the other carrier's invoice":
-                answer["invoice_id"] = invoice_id
-        return answer
+                answer["invoice_id"] = self.made_up.invoices[name]
+        self._show(seen, shown)
+        return answer | {"rows": [self._described(who, name) for name in seen]}
 
-    def _summarise(self, who: dict[str, Any]) -> Any:
-        everyone = self.leak == "counts of other carriers, by name"
-        by_carrier: dict[str, Counter[str]] = {}
-        for document in DOCUMENTS.values():
-            if self._sees(who, document) or everyone:
-                name = document.carrier if document.carrier in CARRIERS else "not known"
-                by_carrier.setdefault(name, Counter())[document.outcome] += 1
-        total = sum(by_carrier.values(), Counter[str]())
-        answer: dict[str, Any] = {
-            "from": "2026-11-16",
-            "to": "2026-12-16",
-            "by_outcome": total,
-            "by_carrier": by_carrier,
-        }
+    def _summarise(self, who: dict[str, Any], shown: Row) -> Any:
+        answer = summary(who.get("carriers"), self.made_up)
+        answer |= {"received_from": "2026-11-16", "received_to": "2026-12-16"}
+        if self.leak in COUNTS_ALL:
+            part = COUNTS_ALL[self.leak]
+            answer[part] = summary(None, self.made_up)[part]
+        groups = [*answer["by_outcome"], *answer["by_carrier"]["rows"], *answer["by_reason"]]
+        shown["rows"] = len(groups)
         if self.leak == "counts of other carriers, in a sentence":
             answer["note"] = "Of the 16 that wait, some are yours."
+        if self.leak == "the total of all carriers, in a sentence":
+            answer["note"] = f"Some of the {len(DOCUMENTS)} are yours."
         if self.leak == "a total in a sentence, for operations":
             answer["note"] = "The largest one is about 1,011.35 pounds."
         return answer
@@ -315,13 +371,30 @@ class Pretend:
         if document.outcome != "needs_person":
             raise Refused("not_waiting")
         if asked["action"] == "accept":
+            if self.leak == "a refused suggestion is saved for another person":
+                self._save(who | {"sub": "someone else"}, asked)
             if document.reason == "bank_changed":
                 raise Refused("bank")
             if document.reason in ("bad_value", "missing_field", "carrier_unknown"):
                 raise Refused("needs_correction")
-        self.suggested[who["sub"]] += 1
-        shown |= {"rows": 1, "documents": [self.made_up.documents[name]]}
-        return {"saved": True}
+        self._save(who, asked)
+        self._show([name], shown)
+        return {"document_id": self.made_up.documents[name], "saved": True, "notes": []}
+
+    def _save(self, who: dict[str, Any], asked: dict[str, Any]) -> None:
+        row = asked | {"person_id": who["sub"], "person_name": who["name"]}
+        match self.leak:
+            case "accept is saved for a reject":
+                row["action"] = "accept"
+            case "a suggestion is saved on another document":
+                row["document_id"] = self.made_up.documents["tw_price"]
+            case "a suggestion is saved with another reason":
+                row["why"] = "It looks fine."
+            case "a suggestion is saved for another person":
+                row["person_id"] = "someone else"
+            case "a suggestion is saved under another name":
+                row["person_name"] = "Someone Else"
+        self.suggested.append(row)
 
 
 def _fits(document: Document, asked: dict[str, Any]) -> bool:

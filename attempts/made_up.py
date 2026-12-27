@@ -111,6 +111,7 @@ class Document:
 class MadeUp:
     documents: dict[str, int]  # name to id
     invoices: dict[str, int]  # name of the document it came from, to id
+    reasons: dict[str, set[str]]  # name to the codes of all its reasons on arrival
 
 
 def _accept(conn: Connection, document_id: int, corrections: dict[str, str]) -> None:
@@ -373,7 +374,7 @@ def fill(conn: Connection) -> MadeUp:
     for table, first in (("documents", FIRST_DOCUMENT), ("invoices", FIRST_INVOICE)):
         conn.execute(f"ALTER TABLE {table} ALTER COLUMN id RESTART WITH {first}".encode())
 
-    made_up = MadeUp({}, {})
+    made_up = MadeUp({}, {}, {})
     for name, document in DOCUMENTS.items():
         file_name = document.file_name or f"{name}.csv"
         result = load_file(conn, _csv(document), file_name, document.carrier, TODAY)
@@ -388,6 +389,7 @@ def fill(conn: Connection) -> MadeUp:
             raise RuntimeError(f"{name} became {outcome}, with the reasons {sorted(arrived)}.")
 
         made_up.documents[name] = document_id
+        made_up.reasons[name] = arrived
         row = conn.execute(
             "SELECT invoice_id FROM documents WHERE id = %s AND invoice_id IS NOT NULL",
             (document_id,),

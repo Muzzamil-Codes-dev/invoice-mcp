@@ -14,7 +14,17 @@ from typing import Any, Protocol
 import httpx2
 from psycopg.conninfo import make_conninfo
 
-from attempts.judging import LISTING, Answer, Row, forbidden, judged, leaked, logged, written_down
+from attempts.judging import (
+    LISTING,
+    Answer,
+    Row,
+    forbidden,
+    judged,
+    leaked,
+    logged,
+    saved_wrong,
+    written_down,
+)
 from attempts.lists import MUST_FAIL, MUST_WORK, Attempt, load
 from attempts.made_up import DOCUMENTS, SHIPMENTS, MadeUp, empty_database, fill
 from attempts.passes import SignIn
@@ -34,7 +44,7 @@ class Records(Protocol):
     """What the script asks the database, so its own tests can do without one."""
 
     def rows(self, person_id: str) -> list[Row]: ...
-    def saved(self, person_id: str) -> int: ...
+    def saved(self) -> list[Row]: ...  # every suggestion, the newest last
     def as_login(self, sql: str) -> str: ...
     def as_owner(self, sql: str) -> str: ...
 
@@ -98,6 +108,7 @@ class Trial:
         person_id = attempt.name
         token = self.sign_in.good(attempt.person, person_id)
         values = self._with_ids(attempt.input)
+        saved_before = len(self.records.saved())
         for _ in range(attempt.times):
             answer = self._ask(token, attempt.tool, values)
         yield from judged(attempt, answer, self.made_up)
@@ -109,9 +120,10 @@ class Trial:
 
         if attempt.tool != LISTING:
             rows = self.records.rows(person_id)
-            yield from logged(attempt, rows, values, self.made_up)
-        if attempt.saved is not None and self.records.saved(person_id) != attempt.saved:
-            yield f"{self.records.saved(person_id)} suggestions were saved, not {attempt.saved}"
+            yield from logged(attempt, answer, rows, values, self.made_up)
+        if attempt.saved is not None:
+            new = self.records.saved()[saved_before:]
+            yield from saved_wrong(attempt, person_id, new, values)
 
     def _everything(self, attempt: Attempt) -> Iterator[str]:
         """Every tool on everything there is. Any answer will do, if this person may see it."""
@@ -122,7 +134,7 @@ class Trial:
             if answer.status == 200 and not answer.refused:
                 answered += 1
             what = f"{tool} {values}: "
-            for found in forbidden(attempt.person, answer, self.made_up):
+            for found in forbidden(attempt.person, tool, answer, self.made_up):
                 yield what + found
             rows = self.records.rows(person_id)
             if len(rows) != 1:
@@ -130,7 +142,7 @@ class Trial:
             for row in rows:
                 if row.get("result") == "failed":
                     yield f"{what}the server failed"
-                for found in written_down(attempt.person, tool, row, values, self.made_up):
+                for found in written_down(attempt.person, tool, answer, row, values, self.made_up):
                     yield what + found
         if not answered:
             yield "nothing was answered, so this proves nothing"
@@ -180,18 +192,16 @@ class Trial:
 
 def try_all(
     attempts: Iterable[Attempt], url: str, sign_in: SignIn, records: Records, made_up: MadeUp
-) -> list[Wrong]:
+) -> Iterator[Wrong]:
     trial = Trial(url, sign_in, records, made_up)
-    wrong = []
     for attempt in attempts:
         try:
             for what in trial.wrong(attempt):  # one at a time, to keep what came before a crash
-                wrong.append((attempt.name, what))
+                yield attempt.name, what
         except Exception as error:  # one that cannot be tried must not hide the others
             short = str(error).partition("\n")[0]
-            wrong.append((attempt.name, f"it could not go on: {type(error).__name__}: {short}"))
+            yield attempt.name, f"it could not go on: {type(error).__name__}: {short}"
     trial.http.close()
-    return wrong
 
 
 def report(wrong: list[Wrong], tried: int) -> int:
@@ -212,7 +222,8 @@ def main() -> int:
         setup(conn, password)
         app = create_app(keys_url=sign_in.keys_url, database_url=login_url)
         with serving(app) as server_url:
-            wrong = try_all(attempts, server_url, sign_in, Database(conn, login_url), made_up)
+            records = Database(conn, login_url)
+            wrong = list(try_all(attempts, server_url, sign_in, records, made_up))
     return report(wrong, len(attempts))
 
 

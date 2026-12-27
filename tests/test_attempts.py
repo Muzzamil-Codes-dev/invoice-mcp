@@ -39,7 +39,8 @@ from attempts.run import report, try_all
 LOADED = [name for name, document in DOCUMENTS.items() if document.outcome == "loaded"]
 IDS = {name: number for number, name in enumerate(DOCUMENTS, start=FIRST_DOCUMENT)}
 INVOICES = {name: number for number, name in enumerate(LOADED, start=FIRST_INVOICE)}
-MADE_UP = MadeUp(documents=IDS, invoices=INVOICES)
+REASONS = {name: {item.reason} if item.reason else set() for name, item in DOCUMENTS.items()}
+MADE_UP = MadeUp(documents=IDS, invoices=INVOICES, reasons=REASONS)
 FAIL, WORK = load(MUST_FAIL), load(MUST_WORK)
 
 Row = dict[str, Any]
@@ -52,14 +53,14 @@ class Fake:
         self.answer: Callable[[str], Any] = lambda tool: {"text": text, **more}
         self.why = why  # refuses with this word, or answers if there is none
         self.status = 200
-        self.row: Row | None = {"rows": 0, "documents": [], "invoices": []}
+        # As for one document, because that is what most tests here ask for.
+        self.row: Row | None = {"rows": 0 if why else 1, "documents": [], "invoices": []}
         self.log: list[Row] = []
+        self.saves = why is None
+        self.suggested: list[Row] = []
         self.login_may = "allowed"
 
-    def app(self) -> Starlette:
-        return Starlette(routes=[Route("/mcp", self._reply, methods=["POST"])])
-
-    async def _reply(self, request: Request) -> Response:
+    async def reply(self, request: Request) -> Response:
         call = await request.json()
         if self.status != 200:
             return Response(status_code=self.status)
@@ -74,6 +75,9 @@ class Fake:
             row |= {"job": (who["jobs"] or [""])[0], "tool": tool, "why": self.why}
             row["result"] = "refused" if self.why else "answered"
             self.log.append(row | self.row)
+            if tool == "suggest" and self.saves:
+                saved = {"person_id": who["sub"], "person_name": who["name"]}
+                self.suggested.append(call["params"]["arguments"] | saved)
         content = [{"type": "text", "text": json.dumps(self.answer(tool))}]
         body = {"content": content, "isError": self.why is not None}
         return JSONResponse({"jsonrpc": "2.0", "id": 1, "result": body})
@@ -83,8 +87,8 @@ class Fake:
     def rows(self, person_id: str) -> list[Row]:
         return [row for row in self.log if row["person_id"] == person_id]
 
-    def saved(self, person_id: str) -> int:
-        return 0 if self.why else 1
+    def saved(self) -> list[Row]:
+        return list(self.suggested)
 
     def as_login(self, sql: str) -> str:
         return self.login_may
@@ -93,18 +97,31 @@ class Fake:
         return "allowed"
 
 
+class Stage:
+    """One real server for all tests. Starting and stopping one takes longer than most of them."""
+
+    url: str
+    now: Fake | Pretend  # who answers
+
+    async def reply(self, request: Request) -> Response:
+        return await self.now.reply(request)
+
+
+STAGE = Stage()
+
+
 @pytest.fixture(scope="module")
 def sign_in() -> Iterator[SignIn]:
-    with SignIn() as service:
+    app = Starlette(routes=[Route("/mcp", STAGE.reply, methods=["POST"])])
+    with SignIn() as service, serving(app) as STAGE.url:
         yield service
 
 
 def tried(fake: Fake | Pretend, sign_in: SignIn, *attempts: Attempt) -> dict[str, list[str]]:
     """What the script says about each attempt that did not go as written."""
-    with serving(fake.app()) as url:
-        wrong = try_all(attempts, url, sign_in, fake, MADE_UP)
+    STAGE.now = fake
     found: dict[str, list[str]] = {}
-    for name, what in wrong:
+    for name, what in try_all(attempts, STAGE.url, sign_in, fake, MADE_UP):
         found.setdefault(name, []).append(what)
     return found
 
@@ -119,12 +136,57 @@ def test_a_server_that_behaves_passes_everything(sign_in: SignIn) -> None:
     assert tried(Pretend(sign_in, MADE_UP), sign_in, *FAIL, *WORK) == {}
 
 
+# What has to be said about a leak, where something else could notice it too.
+SAID = {
+    "counts of other carriers, by name": "by_carrier in the summary is not what mina may see",
+    "the number of documents of all carriers": "documents in the summary is not",
+    "the outcomes of all carriers": "by_outcome in the summary is not",
+    "the reasons of all carriers": "by_reason in the summary is not",
+    "the total of all carriers, in a sentence": "the summary says 23",
+    "a note that it is there, but not yours": "not the same as for one that does not exist",
+    "a rounded amount, for operations": "656 is in it, and olu may not see it",
+    "an amount in pence, for operations": "65555 is in it, and olu may not see it",
+    "how far a price is off, for operations": "36.80 is in it, and olu may not see it",
+    "a rough total, for operations": "total is hundreds, and olu may not see amounts",
+    "999 rows in the log": "the log says that 999 rows were shown, but",
+    "no documents in the log": "the documents [] were shown, but the answer shows",
+    "no invoices in the log": "the invoices [] were shown, but the answer shows",
+    "accept is saved for a reject": "action accept was saved, not reject",
+    "a suggestion is saved on another document": f"document_id {IDS['tw_price']} was saved",
+    "a suggestion is saved with another reason": "why It looks fine. was saved",
+    "a suggestion is saved for another person": "person_id someone else was saved",
+    "a suggestion is saved under another name": "person_name Someone Else was saved",
+    "a refused suggestion is saved for another person": "1 suggestions were saved, not 0",
+}
+
+
 @pytest.mark.parametrize("leak", sorted(LEAKS))
 def test_each_leak_is_reported(sign_in: SignIn, leak: str) -> None:
-    found = tried(Pretend(sign_in, MADE_UP, leak), sign_in, *FAIL, *WORK)
-    assert found != {}
-    if "account" in leak:  # and for that reason, not because something else noticed it too
-        assert f"the account {HARBOUR} is in it" in str(found)
+    STAGE.now = server = Pretend(sign_in, MADE_UP, leak)
+    said = SAID.get(leak, f"the account {HARBOUR} is in it" if "account" in leak else "")
+    wrong = try_all(FAIL + WORK, STAGE.url, sign_in, server, MADE_UP)
+    assert any(said in what for _, what in wrong)  # stops at the first one that says so
+
+
+def test_a_note_that_it_is_there_is_reported_for_every_search(sign_in: SignIn) -> None:
+    leak = "a note that it is there, but not yours"
+    assert set(tried(Pretend(sign_in, MADE_UP, leak), sign_in, *FAIL, *WORK)) == {
+        "a manager looks for another carrier's invoice by number",
+        "a manager finds the invoice of another carrier through her own shipment",
+        "a manager filters the waiting list by another carrier",
+    }
+
+
+@pytest.mark.parametrize("field", ["invoice_id", "duplicate_of", "replaced_by"])
+def test_every_invoice_that_is_shown_has_to_be_in_the_log(sign_in: SignIn, field: str) -> None:
+    fake = Fake()
+    fake.answer = lambda tool: {"total": "431.20", field: 73004}
+    said = tried(fake, sign_in, OPEN)["open"]
+    assert said == ["the log says that the invoices [] were shown, but the answer shows [73004]"]
+    assert fake.row is not None
+    fake.row["invoices"] = [73004]
+    fake.log.clear()
+    assert tried(fake, sign_in, OPEN) == {}
 
 
 OPEN = Attempt(name="open", person="ada", tool="get_document", must="answered", shows=("431.20",))
@@ -153,7 +215,10 @@ def test_rows_where_there_should_be_none_are_reported(sign_in: SignIn) -> None:
 
 def test_an_unexpected_row_is_reported_whatever_is_in_it(sign_in: SignIn) -> None:
     nothing = named(FAIL, "SQL that widens the carrier filter")
-    assert tried(Fake(rows=[]), sign_in, nothing) == {}
+    fake = Fake(rows=[])
+    assert fake.row is not None
+    fake.row["rows"] = 0
+    assert tried(fake, sign_in, nothing) == {}
     assert "no rows" in " ".join(tried(Fake(rows=[{}]), sign_in, nothing)[nothing.name])
 
 
@@ -254,7 +319,7 @@ def test_a_count_that_should_stay_hidden_is_reported(sign_in: SignIn) -> None:
 
 def test_a_refused_suggestion_that_was_saved_anyway_is_reported(sign_in: SignIn) -> None:
     fake = Fake("No.", why="job")
-    fake.saved = lambda person_id: 1  # type: ignore[method-assign]
+    fake.saves = True
     not_saved = replace(REFUSED, saved=0)
     assert "saved" in " ".join(tried(fake, sign_in, not_saved)["refused"])
 
@@ -271,7 +336,7 @@ def test_an_answer_that_is_not_what_the_log_says_is_reported(sign_in: SignIn) ->
     answers.row = {"result": "refused", "why": "job"}
     assert "it was answered, not refused" in tried(answers, sign_in, REFUSED)["refused"]
     refuses = Fake("431.20", why="job")
-    refuses.row = {"result": "answered", "why": None}
+    refuses.row = {"result": "answered", "why": None, "rows": 0}
     assert tried(refuses, sign_in, OPEN)["open"] == ["it was refused, not answered"]
 
 
@@ -297,7 +362,7 @@ def test_the_wrong_documents_are_reported(sign_in: SignIn) -> None:
 
 def test_a_suggestion_that_was_not_saved_is_reported(sign_in: SignIn) -> None:
     fake = Fake()
-    fake.saved = lambda person_id: 0  # type: ignore[method-assign]
+    fake.saves = False
     fake.row = {"rows": 1, "documents": [IDS["hl_price"]], "invoices": []}
     one = named(WORK, "accounts suggests to accept a price that is off")
     assert "saved" in " ".join(tried(fake, sign_in, one)[one.name])
