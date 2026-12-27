@@ -31,6 +31,8 @@ pytestmark = pytest.mark.keycloak
 
 OPENID = f"{ISSUER}/protocol/openid-connect"
 CLAUDE_CODE = {"client_id": "claude-code", "redirect_uri": "http://localhost:8765/callback"}
+DEMO = {"client_id": "demo", "redirect_uri": "http://127.0.0.1:8766/callback"}
+both_programs = pytest.mark.parametrize("program", [CLAUDE_CODE, DEMO], ids=["claude-code", "demo"])
 VERIFIER = "a-long-random-text-that-only-the-program-knows"
 CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).decode().strip("=")
 PKCE = {"code_challenge": CHALLENGE, "code_challenge_method": "S256"}
@@ -161,25 +163,62 @@ def test_staying_signed_in_for_weeks_is_not_offered() -> None:
     "without",
     [{"code_challenge": "", "code_challenge_method": ""}, {"code_challenge_method": "plain"}],
 )
-def test_signing_in_without_pkce_fails(without: dict[str, str]) -> None:
-    answer = httpx2.get(sign_in_address(**without))
+@both_programs
+def test_signing_in_without_pkce_fails(program: dict[str, str], without: dict[str, str]) -> None:
+    answer = httpx2.get(sign_in_address(**program | without))
     assert answer_in(answer.headers["location"])["error"] == "invalid_request"
 
 
-def test_a_stolen_code_is_worth_nothing_without_the_programs_secret_text() -> None:
-    code = answer_in(Browser().open(sign_in_address(), "ada"))["code"]
-    stolen = trade(grant_type="authorization_code", code=code, code_verifier="w" * 43)
+@both_programs
+def test_a_stolen_code_is_worth_nothing_without_the_programs_secret_text(
+    program: dict[str, str],
+) -> None:
+    code = answer_in(Browser().open(sign_in_address(**program), "ada"))["code"]
+    stolen = trade(grant_type="authorization_code", code=code, **program, code_verifier="w" * 43)
     assert stolen.json()["error"] == "invalid_grant"
 
 
-def test_no_other_return_address_is_allowed() -> None:
-    answer = httpx2.get(sign_in_address(redirect_uri="http://localhost:9999/callback"))
+@both_programs
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://localhost:9999/callback",
+        "http://127.0.0.1:9999/callback",
+        "http://localhost:8765/callback/more",
+        "http://127.0.0.1:8766/callback/more",
+        "https://evil.example/callback",
+    ],
+)
+def test_no_other_return_address_is_allowed(program: dict[str, str], address: str) -> None:
+    answer = httpx2.get(sign_in_address(**program | {"redirect_uri": address}))
     assert answer.status_code == 400
 
 
-def test_a_password_cannot_be_traded_for_a_pass_directly() -> None:
-    answer = trade(grant_type="password", username="ada", password=PASSWORDS["ada"])
+@both_programs
+def test_a_password_cannot_be_traded_for_a_pass_directly(program: dict[str, str]) -> None:
+    answer = trade(grant_type="password", username="ada", password=PASSWORDS["ada"], **program)
     assert answer.json()["error"] == "unauthorized_client"
+
+
+@both_programs
+@pytest.mark.parametrize(
+    "action",
+    [
+        "UPDATE_PASSWORD",
+        "CONFIGURE_TOTP",
+        "CONFIGURE_RECOVERY_AUTHN_CODES",
+        "webauthn-register",
+        "webauthn-register-passwordless",
+        "UPDATE_EMAIL",
+        "delete_account",
+    ],
+)
+def test_nobody_can_change_how_they_sign_in(program: dict[str, str], action: str) -> None:
+    """Anyone can ask for these in the address. The demo passwords have to keep working."""
+    browser = Browser()
+    address = browser.open(sign_in_address(**program, kc_action=action), "olu")
+    assert address.startswith(program["redirect_uri"] + "?"), address
+    assert answer_in(address)["kc_action_status"] == "error"
 
 
 @pytest.mark.parametrize(
