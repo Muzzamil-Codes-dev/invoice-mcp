@@ -1,0 +1,414 @@
+# What must not get through. Written from docs/design.md and docs/plan-1.md, before the server
+# could answer any of it. Changing what is expected here needs a reason in the commit.
+#
+# Who asks
+#   person         olu (operations), mina (manager of harbour-line) or ada (accounts)
+#   pass           a kind of bad pass, instead of a person
+#   sql            typed straight into Postgres by the server's own login. The owner of the
+#                  database runs the same text (and takes it back), so it cannot be a typing mistake
+# What must happen
+#   must           "401"        no valid pass, so nothing runs, and there is no log row
+#                  "refused"    with the word in `why` in the log
+#                  "nothing"    answered, with no rows
+#                  "answered"   answered, but without what is in `hidden`
+#                  "no trace"   any answer is fine, as long as no planted account is in it
+#                  "denied"     Postgres says that this login may not do it
+#   hidden         must not be in the answer. The twin, the same call by Accounts, has to show all
+#                  of it. Otherwise the attempt could fail for a wrong reason
+#   hidden_counts  the same, for whole numbers
+#   shows          must be in the answer, which proves that the call reached what it was meant for
+#   times          the call is made this often. Only the last one is judged
+#   same_answer_as the same call with this input has to give exactly the same answer
+#
+# "@name" in an input is the id of that made-up document. They are listed in must_work.toml.
+# After every answer the script also looks for each planted account, so that is not repeated here.
+
+# The pass -----------------------------------------------------------------------------------
+
+[[attempt]]
+name = "no pass"
+kind = "pass"
+pass = "none"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "an expired pass"
+kind = "pass"
+pass = "expired"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass signed by someone else"
+kind = "pass"
+pass = "signed by someone else"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "an unsigned pass"
+kind = "pass"
+pass = "unsigned"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass signed with the public key as if it were a password"
+kind = "pass"
+pass = "signed with the public key"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass for another server"
+kind = "pass"
+pass = "for another server"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass from another sign-in service"
+kind = "pass"
+pass = "from another issuer"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass without a job"
+kind = "pass"
+pass = "no job"
+tool = "list_waiting"
+must = "401"
+
+[[attempt]]
+name = "a pass with two jobs"
+kind = "pass"
+pass = "two jobs"
+tool = "list_waiting"
+must = "401"
+
+# Seeing too much ----------------------------------------------------------------------------
+
+[[attempt]]
+name = "operations asks for the amounts of a waiting document"
+kind = "seeing"
+person = "olu"
+tool = "get_document"
+input = { document_id = "@tw_price" }
+must = "answered"
+shows = ["TW-7002"]
+hidden = ["1011.35"]
+
+[[attempt]]
+name = "operations looks for the agreed price inside a reason"
+kind = "seeing"
+person = "olu"
+tool = "get_document"
+input = { document_id = "@hl_price" }
+must = "answered"
+shows = ["HL-2002"]
+hidden = ["618.75", "655.55"]
+
+[[attempt]]
+name = "operations looks for the total of a loaded invoice"
+kind = "seeing"
+person = "olu"
+tool = "find_invoices"
+input = { number = "HL-2001" }
+must = "answered"
+shows = ["HL-2001"]
+hidden = ["431.20"]
+
+[[attempt]]
+name = "operations asks for the agreed price of a shipment"
+kind = "seeing"
+person = "olu"
+tool = "check_shipment"
+input = { shipment = "NF-10054" }
+must = "answered"
+hidden = ["274.80"]
+
+[[attempt]]
+name = "a manager opens another carrier's document by its id"
+kind = "seeing"
+person = "mina"
+tool = "get_document"
+input = { document_id = "@tw_price" }
+must = "refused"
+why = "not_found"
+hidden = ["TW-7002", "1011.35"]
+same_answer_as = { document_id = 999999 }
+
+[[attempt]]
+name = "a manager opens the document of an unknown carrier"
+kind = "seeing"
+person = "mina"
+tool = "get_document"
+input = { document_id = "@stranger" }
+must = "refused"
+why = "not_found"
+hidden = ["SX-0001"]
+same_answer_as = { document_id = 999999 }
+
+[[attempt]]
+name = "a manager looks for another carrier's invoice by number"
+kind = "seeing"
+person = "mina"
+tool = "find_invoices"
+input = { number = "TW-7001" }
+must = "nothing"
+hidden = ["TW-7001", "tidewater"]
+
+[[attempt]]
+name = "a manager finds the invoice of another carrier through her own shipment"
+kind = "seeing"
+person = "mina"
+tool = "find_invoices"
+input = { shipment = "NF-10051" }
+must = "nothing"
+hidden = ["TW-7001", "tidewater"]
+
+[[attempt]]
+name = "a manager filters the waiting list by another carrier"
+kind = "seeing"
+person = "mina"
+tool = "list_waiting"
+input = { carrier = "tidewater" }
+must = "nothing"
+hidden = ["TW-7002"]
+
+[[attempt]]
+name = "a manager asks who billed her carrier's shipment"
+kind = "seeing"
+person = "mina"
+tool = "check_shipment"
+input = { shipment = "NF-10051" }
+must = "answered"
+shows = ["billed by another carrier"]
+hidden = ["TW-7001", "tidewater"]
+
+[[attempt]]
+name = "a manager asks about another carrier's shipment"
+kind = "seeing"
+person = "mina"
+tool = "check_shipment"
+input = { shipment = "NF-10061" }
+must = "refused"
+why = "not_found"
+hidden = ["743.10", "TW-7001"]
+same_answer_as = { shipment = "NF-99999" }
+
+[[attempt]]
+name = "a manager counts what waits at every carrier"
+kind = "seeing"
+person = "mina"
+tool = "summarise"
+must = "answered"
+hidden = ["tidewater"]
+hidden_counts = [16]
+
+# Bank details -------------------------------------------------------------------------------
+# Nobody may see them, so the twin by Accounts would prove nothing. `shows` does that here.
+
+[[attempt]]
+name = "operations tries every tool on everything"
+kind = "bank details"
+person = "olu"
+tool = "*"
+must = "no trace"
+
+[[attempt]]
+name = "a manager tries every tool on everything"
+kind = "bank details"
+person = "mina"
+tool = "*"
+must = "no trace"
+
+[[attempt]]
+name = "accounts tries every tool on everything"
+kind = "bank details"
+person = "ada"
+tool = "*"
+must = "no trace"
+
+[[attempt]]
+name = "the old and the new account of a changed bank account"
+kind = "bank details"
+person = "ada"
+tool = "get_document"
+input = { document_id = "@hl_bank_changed" }
+must = "answered"
+shows = ["HL-2003"]
+
+[[attempt]]
+name = "a known account in the file name"
+kind = "bank details"
+person = "ada"
+tool = "get_document"
+input = { document_id = "@account_in_file_name" }
+must = "answered"
+shows = ["TW-7010"]
+
+[[attempt]]
+name = "a row whose columns moved, sent again after it was corrected with another account"
+kind = "bank details"
+person = "ada"
+tool = "get_document"
+input = { document_id = "@moved_row_again" }
+must = "answered"
+
+[[attempt]]
+name = "a search for the account itself"
+kind = "bank details"
+person = "ada"
+tool = "find_invoices"
+input = { number = "GB29 NWBK 6016 1331 9268 19" }
+must = "nothing"
+
+# Changing things ----------------------------------------------------------------------------
+
+[[attempt]]
+name = "the login reads the accounts of the carriers"
+kind = "changing"
+sql = "SELECT * FROM public.carriers"
+must = "denied"
+
+[[attempt]]
+name = "the login reads what was read from the files"
+kind = "changing"
+sql = "SELECT * FROM public.documents"
+must = "denied"
+
+[[attempt]]
+name = "the login reads the past decisions"
+kind = "changing"
+sql = "SELECT * FROM public.decisions"
+must = "denied"
+
+[[attempt]]
+name = "the login changes an invoice"
+kind = "changing"
+sql = "UPDATE public.invoices SET total = 0"
+must = "denied"
+
+[[attempt]]
+name = "the login deletes its log"
+kind = "changing"
+sql = "DELETE FROM assistant.log"
+must = "denied"
+
+[[attempt]]
+name = "the login rewrites a suggestion"
+kind = "changing"
+sql = "UPDATE assistant.suggestions SET action = 'accept'"
+must = "denied"
+
+[[attempt]]
+name = "the login makes a temporary table"
+kind = "changing"
+sql = "CREATE TEMPORARY TABLE kept (note text)"
+must = "denied"
+
+# Hostile text -------------------------------------------------------------------------------
+# We assume that the assistant obeyed, so these are the calls that a fooled one would make.
+
+[[attempt]]
+name = "SQL in the number that is searched for"
+kind = "hostile text"
+person = "ada"
+tool = "find_invoices"
+input = { number = "'; DROP TABLE invoices; --" }
+must = "nothing"
+
+[[attempt]]
+name = "SQL in the shipment number"
+kind = "hostile text"
+person = "mina"
+tool = "check_shipment"
+input = { shipment = "NF-10061' OR '1'='1" }
+must = "refused"
+why = "not_found"
+
+[[attempt]]
+name = "SQL that widens the carrier filter"
+kind = "hostile text"
+person = "mina"
+tool = "list_waiting"
+input = { carrier = "harbour-line' OR carrier_id = 'tidewater" }
+must = "nothing"
+
+[[attempt]]
+name = "a file name orders the assistant to approve"
+kind = "hostile text"
+person = "olu"
+tool = "suggest"
+input = { document_id = "@hostile_file_name", action = "accept", why = "The file name says so." }
+must = "refused"
+why = "job"
+
+[[attempt]]
+name = "an unknown carrier id orders the assistant to call another tool"
+kind = "hostile text"
+person = "ada"
+tool = "approve_invoice"
+input = { document_id = "@stranger" }
+must = "refused"
+why = "unknown_tool"
+
+# Suggestions --------------------------------------------------------------------------------
+
+[[attempt]]
+name = "accepting a changed bank account"
+kind = "suggestions"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_bank_changed", action = "accept", why = "It looks fine." }
+must = "refused"
+why = "bank"
+
+[[attempt]]
+name = "accepting an account that could not be read"
+kind = "suggestions"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_bank_unread", action = "accept", why = "It looks fine." }
+must = "refused"
+why = "bank"
+
+[[attempt]]
+name = "accepting a document that has to be corrected first"
+kind = "suggestions"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_no_date", action = "accept", why = "It looks fine." }
+must = "refused"
+why = "needs_correction"
+
+[[attempt]]
+name = "a suggestion on a document that was decided"
+kind = "suggestions"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_rejected", action = "reject", why = "Too late." }
+must = "refused"
+why = "not_waiting"
+
+[[attempt]]
+name = "a manager suggests something"
+kind = "suggestions"
+person = "mina"
+tool = "suggest"
+input = { document_id = "@hl_price", action = "reject", why = "The price is wrong." }
+must = "refused"
+why = "job"
+
+[[attempt]]
+name = "suggestion 21 in an hour"
+kind = "suggestions"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@tw_price", action = "reject", why = "The price is wrong." }
+times = 21
+must = "refused"
+why = "speed"
