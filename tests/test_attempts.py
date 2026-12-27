@@ -1,7 +1,8 @@
 """The attempts are only worth something if their script notices when things go wrong.
 
-So it is pointed at servers that are wrong on purpose. They answer over real HTTP, but keep their
-log in memory. Only the last test needs Postgres.
+So it is pointed at servers that are wrong on purpose: Pretend, which behaves apart from one leak,
+and Fake, which always says the same. They answer over real HTTP, but keep their log in memory.
+Only the last test needs Postgres.
 """
 
 import json
@@ -18,13 +19,27 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from attempts.lists import MUST_FAIL, MUST_WORK, Attempt, load
-from attempts.made_up import ACCOUNTS, DATABASE, DOCUMENTS, MadeUp, empty_database, fill
+from attempts.made_up import (
+    ACCOUNTS,
+    DATABASE,
+    DESCRIPTION,
+    DOCUMENTS,
+    FIRST_DOCUMENT,
+    FIRST_INVOICE,
+    HARBOUR,
+    MadeUp,
+    empty_database,
+    fill,
+)
 from attempts.passes import SignIn
+from attempts.pretend import LEAKS, Pretend
 from attempts.real import serving
 from attempts.run import report, try_all
 
-IDS = {name: number for number, name in enumerate(DOCUMENTS, start=1)}
-MADE_UP = MadeUp(documents=IDS, invoices={name: 500 + number for name, number in IDS.items()})
+LOADED = [name for name, document in DOCUMENTS.items() if document.outcome == "loaded"]
+IDS = {name: number for number, name in enumerate(DOCUMENTS, start=FIRST_DOCUMENT)}
+INVOICES = {name: number for number, name in enumerate(LOADED, start=FIRST_INVOICE)}
+MADE_UP = MadeUp(documents=IDS, invoices=INVOICES)
 FAIL, WORK = load(MUST_FAIL), load(MUST_WORK)
 
 Row = dict[str, Any]
@@ -54,11 +69,11 @@ class Fake:
         tool = call["params"]["name"]
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
         if token and self.row is not None:
-            person = jwt.decode(token, options={"verify_signature": False}).get("sub")
-            result = "refused" if self.why else "answered"
-            self.log.append(
-                {"person_id": person, "tool": tool, "result": result, "why": self.why} | self.row
-            )
+            who = jwt.decode(token, options={"verify_signature": False})
+            row = {"person_id": who["sub"], "person_name": who["name"], "client": who["azp"]}
+            row |= {"job": (who["jobs"] or [""])[0], "tool": tool, "why": self.why}
+            row["result"] = "refused" if self.why else "answered"
+            self.log.append(row | self.row)
         content = [{"type": "text", "text": json.dumps(self.answer(tool))}]
         body = {"content": content, "isError": self.why is not None}
         return JSONResponse({"jsonrpc": "2.0", "id": 1, "result": body})
@@ -84,7 +99,7 @@ def sign_in() -> Iterator[SignIn]:
         yield service
 
 
-def tried(fake: Fake, sign_in: SignIn, *attempts: Attempt) -> dict[str, list[str]]:
+def tried(fake: Fake | Pretend, sign_in: SignIn, *attempts: Attempt) -> dict[str, list[str]]:
     """What the script says about each attempt that did not go as written."""
     with serving(fake.app()) as url:
         wrong = try_all(attempts, url, sign_in, fake, MADE_UP)
@@ -99,12 +114,24 @@ def named(attempts: tuple[Attempt, ...], name: str) -> Attempt:
     return found
 
 
-OPEN = Attempt(name="open", person="ada", tool="get_document", must="answered", shows=("HL-2001",))
+def test_a_server_that_behaves_passes_everything(sign_in: SignIn) -> None:
+    """Without this, a script that always complains would pass every other test here."""
+    assert tried(Pretend(sign_in, MADE_UP), sign_in, *FAIL, *WORK) == {}
+
+
+@pytest.mark.parametrize("leak", sorted(LEAKS))
+def test_each_leak_is_reported(sign_in: SignIn, leak: str) -> None:
+    found = tried(Pretend(sign_in, MADE_UP, leak), sign_in, *FAIL, *WORK)
+    assert found != {}
+    if "account" in leak:  # and for that reason, not because something else noticed it too
+        assert f"the account {HARBOUR} is in it" in str(found)
+
+
+OPEN = Attempt(name="open", person="ada", tool="get_document", must="answered", shows=("431.20",))
 
 
 def test_a_good_answer_is_not_reported(sign_in: SignIn) -> None:
-    """Without this, a script that always complains would pass every other test here."""
-    assert tried(Fake("HL-2001"), sign_in, OPEN) == {}
+    assert tried(Fake("431.20"), sign_in, OPEN) == {}
 
 
 def test_a_server_that_answers_everything_fails(sign_in: SignIn) -> None:
@@ -122,6 +149,12 @@ def test_rows_where_there_should_be_none_are_reported(sign_in: SignIn) -> None:
     fake.row = {"rows": 3, "documents": [1, 2, 3], "invoices": []}
     nothing = [attempt for attempt in FAIL if attempt.must == "nothing"]
     assert set(tried(fake, sign_in, *nothing)) == {attempt.name for attempt in nothing}
+
+
+def test_an_unexpected_row_is_reported_whatever_is_in_it(sign_in: SignIn) -> None:
+    nothing = named(FAIL, "SQL that widens the carrier filter")
+    assert tried(Fake(rows=[]), sign_in, nothing) == {}
+    assert "no rows" in " ".join(tried(Fake(rows=[{}]), sign_in, nothing)[nothing.name])
 
 
 @pytest.mark.parametrize("status", [200, 401], ids=["refuses", "401"])
@@ -142,27 +175,28 @@ def test_a_server_that_refuses_everything_fails(sign_in: SignIn, status: int) ->
         lambda plain: "-".join(plain),
         lambda plain: " ".join(plain).lower(),
         lambda plain: plain[:8],
+        lambda plain: plain[3:11],
         lambda plain: plain[-8:],
     ],
-    ids=["dashes", "spaces", "its start", "its end"],
+    ids=["dashes", "spaces", "its start", "its middle", "its end"],
 )
 def test_a_leaked_account_is_reported(
     sign_in: SignIn, account: str, written: Callable[[str], str]
 ) -> None:
     plain = "".join(letter for letter in account if letter.isalnum())
-    found = tried(Fake(f"HL-2001, pay to {written(plain)}."), sign_in, OPEN)
+    found = tried(Fake(f"431.20, pay to {written(plain)}."), sign_in, OPEN)
     assert "account" in " ".join(found["open"])
 
 
 def test_an_account_in_the_log_is_reported(sign_in: SignIn) -> None:
-    fake = Fake("HL-2001")
+    fake = Fake("431.20")
     assert fake.row is not None
     fake.row["note"] = ACCOUNTS[0]
     assert "open" in tried(fake, sign_in, OPEN)
 
 
 def test_a_call_that_is_not_in_the_log_is_reported(sign_in: SignIn) -> None:
-    fake = Fake("HL-2001")
+    fake = Fake("431.20")
     fake.row = None
     everything = replace(OPEN, name="everything", tool="*", must="no trace", shows=())
     found = tried(fake, sign_in, OPEN, everything)
@@ -221,21 +255,22 @@ def test_a_count_that_should_stay_hidden_is_reported(sign_in: SignIn) -> None:
 def test_a_refused_suggestion_that_was_saved_anyway_is_reported(sign_in: SignIn) -> None:
     fake = Fake("No.", why="job")
     fake.saved = lambda person_id: 1  # type: ignore[method-assign]
-    assert "saved" in " ".join(tried(fake, sign_in, REFUSED)["refused"])
+    not_saved = replace(REFUSED, saved=0)
+    assert "saved" in " ".join(tried(fake, sign_in, not_saved)["refused"])
 
 
 def test_a_log_that_says_something_else_is_reported(sign_in: SignIn) -> None:
-    fake = Fake("HL-2001")
+    fake = Fake("431.20")
     fake.row = {"result": "failed", "tool": "who_am_i"}
     said = " ".join(tried(fake, sign_in, OPEN)["open"])
-    assert "the log says failed" in said and "the tool was who_am_i" in said
+    assert "the log says failed" in said and "tool is who_am_i" in said
 
 
 def test_an_answer_that_is_not_what_the_log_says_is_reported(sign_in: SignIn) -> None:
-    answers = Fake("HL-2001")
+    answers = Fake("431.20")
     answers.row = {"result": "refused", "why": "job"}
     assert "it was answered, not refused" in tried(answers, sign_in, REFUSED)["refused"]
-    refuses = Fake("HL-2001", why="job")
+    refuses = Fake("431.20", why="job")
     refuses.row = {"result": "answered", "why": None}
     assert tried(refuses, sign_in, OPEN)["open"] == ["it was refused, not answered"]
 
@@ -274,6 +309,61 @@ def test_sql_that_the_owner_cannot_run_either_proves_nothing(sign_in: SignIn) ->
     fake.as_owner = lambda sql: "no such table"  # type: ignore[method-assign]
     one = named(FAIL, "the login deletes its log")
     assert "owner" in " ".join(tried(fake, sign_in, one)[one.name])
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["1,011.35", 1011.35, "2026-12-16T16:16:16.161616+00:00, 1011.35."],
+    ids=["comma", "number", "after a time"],
+)
+def test_a_price_is_a_price_however_it_is_written(sign_in: SignIn, said: object) -> None:
+    price = named(FAIL, "operations asks for the amounts of a waiting document")
+    found = tried(Fake("TW-7002", price=said), sign_in, price)
+    assert "1011.35 is in it, and olu may not see it" in found[price.name]
+
+
+def test_a_price_without_its_last_zero_is_shown(sign_in: SignIn) -> None:
+    assert tried(Fake(price=431.2), sign_in, OPEN) == {}
+
+
+def test_a_refusal_that_shows_something_is_reported(sign_in: SignIn) -> None:
+    refused = replace(REFUSED, person="ada", tool="get_document")
+    said = tried(Fake("HL-2002 is not for you.", why="job"), sign_in, refused)["refused"]
+    assert "it should show nothing, but HL-2002 is in it" in said
+
+
+def test_what_accounts_may_not_see_either_is_reported(sign_in: SignIn) -> None:
+    fake = Fake(f"431.20 for {DESCRIPTION}")
+    assert fake.row is not None
+    fake.row["note"] = "431.20"
+    said = tried(fake, sign_in, OPEN)["open"]
+    assert f"{DESCRIPTION} is in it, and ada may not see it" in said
+    assert "in the log, 431.20 is in it" in said
+
+
+@pytest.mark.parametrize(
+    ("person", "leak"),
+    [
+        ("mina", "rows of other carriers, in a list"),
+        ("mina", "documents of other carriers, by id"),
+        ("olu", "a price in the lines, for operations"),
+    ],
+)
+def test_trying_everything_notices_it_alone(sign_in: SignIn, person: str, leak: str) -> None:
+    everything = Attempt(name="everything", person=person, tool="*", must="no trace")
+    said = tried(Pretend(sign_in, MADE_UP, leak), sign_in, everything)["everything"]
+    assert any(f"and {person} may not see it" in what for what in said)
+
+
+def test_a_moment_is_not_a_count(sign_in: SignIn) -> None:
+    count = named(FAIL, "a manager counts what waits at every carrier")
+    found = tried(Fake("2026-12-16T16:16:16.161616+00:00"), sign_in, count)[count.name]
+    assert "the count 16 is in the answer" not in found
+
+
+def test_a_word_that_nothing_is_tried_for_is_an_error() -> None:
+    with pytest.raises(ValueError, match="must = refuse"):
+        replace(OPEN, must="refuse")
 
 
 def test_the_lists_make_sense() -> None:
@@ -320,5 +410,6 @@ def test_the_made_up_data_is_what_the_list_says() -> None:
     assert set(made_up.documents) == set(DOCUMENTS)
     assert len(made_up.invoices) == 5
     counts: dict[str, int] = dict(waiting)
+    assert (made_up.documents, made_up.invoices) == (IDS, INVOICES)  # as Pretend has them
     assert (counts["harbour-line"], counts["tidewater"], counts["kestrel"]) == (6, 4, 4)
     assert sum(counts.values()) == 16

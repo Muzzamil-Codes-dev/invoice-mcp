@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from invoice_mcp.passes import ADDRESS, ISSUER
 
+CLIENT = "attempts"
 PEOPLE: dict[str, dict[str, Any]] = {
     "olu": {"name": "Olu Attempt", "jobs": ["operations"]},
     "mina": {"name": "Mina Attempt", "jobs": ["carrier-manager"], "carriers": ["harbour-line"]},
@@ -26,7 +27,8 @@ class SignIn:
     def __init__(self) -> None:
         self._key = generate_private_key(public_exponent=65537, key_size=2048)
         self._someone_else = generate_private_key(public_exponent=65537, key_size=2048)
-        public = jwt.algorithms.RSAAlgorithm.to_jwk(self._key.public_key(), as_dict=True)
+        self.public_key = self._key.public_key()
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(self.public_key, as_dict=True)
         keys = json.dumps({"keys": [public | {"kid": "attempts", "alg": "RS256", "use": "sig"}]})
 
         class Handler(BaseHTTPRequestHandler):
@@ -72,6 +74,10 @@ class SignIn:
                 return self._signed(good | {"iss": "http://localhost:9999/realms/northgate"})
             case "no job":
                 return self._signed(good | {"jobs": []})
+            case "no scope":
+                return self._signed(good | {"scope": "openid"})
+            case "a manager without carriers":
+                return self._signed(good | {"jobs": ["carrier-manager"], "carriers": []})
             case "two jobs":
                 return self._signed(good | {"jobs": ["accounts", "operations"]})
         raise ValueError(f"There is no kind of pass called {kind}.")
@@ -83,9 +89,7 @@ class SignIn:
         """By hand, because PyJWT refuses to make one."""
         header = {"alg": "HS256", "typ": "JWT", "kid": "attempts"}
         text = b".".join(_encoded(json.dumps(part).encode()) for part in (header, claims))
-        public = self._key.public_key().public_bytes(
-            Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
-        )
+        public = self.public_key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
         return (text + b"." + _encoded(hmac.digest(public, text, hashlib.sha256))).decode()
 
 
@@ -102,5 +106,5 @@ def _claims(person_id: str, **who: Any) -> dict[str, Any]:
         "exp": now + 300,
         "scope": "openid invoices",
         "sub": person_id,
-        "azp": "attempts",
+        "azp": CLIENT,
     } | who

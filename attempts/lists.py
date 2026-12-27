@@ -7,6 +7,7 @@ from typing import Any
 
 HERE = Path(__file__).parent
 MUST_FAIL, MUST_WORK = HERE / "must_fail.toml", HERE / "must_work.toml"
+MUST = {"401", "refused", "nothing", "answered", "no trace", "denied"}
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,10 @@ class Attempt:
     documents: tuple[str, ...] | None = None
     invoices: tuple[str, ...] | None = None
     saved: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.must not in MUST:
+            raise ValueError(f"{self.name}: nothing is tried for must = {self.must}.")
 
 
 def load(path: Path) -> tuple[Attempt, ...]:

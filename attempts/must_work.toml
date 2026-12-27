@@ -5,19 +5,18 @@
 #   documents, invoices   exactly these ids are in the log row, no more and no fewer.
 #                         An invoice goes by the name of the document it came from
 #   counts                whole numbers that are in the answer
-#   saved                 this many suggestions of this person are in the table afterwards
 #
 # The made-up data
 #
 # Carrier       Account on file                Looked after by
-# harbour-line  GB29 NWBK 6016 1331 9268 19    mina
-# tidewater     40-47-84 70872490              nobody here
-# kestrel       7714-2093-5561                 nobody here
+# harbour-line  GB98 NWBK 8998 8989 9889 98    mina
+# tidewater     99-88-98 89988998              nobody here
+# kestrel       9889-8899-8988                 nobody here
 #
 # Shipment       Belongs to    Agreed   Loaded on
 # NF-2026-10049  harbour-line  431.20   HL-2001
 # NF-10050       harbour-line  618.75
-# NF-10051       harbour-line  205.40   TW-7001, by another carrier
+# NF-10051       harbour-line  205.40   TW-7001, by another carrier and for 219.85
 # NF-10054       harbour-line  274.80   never on any file
 # NF-10060       tidewater     987.65
 # NF-10061       tidewater     743.10   TW-7001

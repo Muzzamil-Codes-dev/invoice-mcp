@@ -1,10 +1,8 @@
 """The real database and the real server."""
 
-import inspect
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from importlib import import_module
 from threading import Thread
 from typing import Any
 
@@ -16,8 +14,6 @@ from psycopg.rows import dict_row
 from attempts.judging import Row
 from invoice_mcp.passes import HOST
 
-# What the server has to offer. Tasks 4 to 6 build it.
-LOGIN = "invoice_assistant"
 LOG = "SELECT * FROM invoice_mcp.log WHERE person_id = %s ORDER BY at"
 SAVED = "SELECT count(*) FROM assistant.suggestions WHERE person_id = %s"
 
@@ -72,22 +68,3 @@ def serving(app: Any) -> Iterator[str]:
     finally:
         server.should_exit = True
         thread.join()
-
-
-def set_up(conn: Connection, password: str) -> str | None:
-    """Make the login and the log, the way `invoice-mcp setup` does. What went wrong, or None."""
-    try:
-        import_module("invoice_mcp.setup").setup(conn, password)
-    except Exception as error:
-        return f"invoice_mcp.setup.setup(conn, password) did not work: {error!r}"
-    return None
-
-
-def make_app(keys_url: str, login_url: str) -> tuple[Any, str | None]:
-    """The server, and what went wrong. Without a database it still has to refuse bad passes."""
-    from invoice_mcp.server import create_app
-
-    if "database_url" not in inspect.signature(create_app).parameters:
-        return create_app(keys_url=keys_url), "create_app takes no database_url yet"
-    options: dict[str, Any] = {"keys_url": keys_url, "database_url": login_url}
-    return create_app(**options), None
