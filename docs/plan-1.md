@@ -265,7 +265,7 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 - [x] A fresh agent is told to break it. Real findings get a test and a fix. The `security-review` skill could not run, see below
 - [x] README: what it is, a picture of the card, how to run it, how a request is checked, the attempts and their result, what the review found. The limit that Claude Code can go around the server stands near the top
 - [ ] The setting that gives Claude Code only this server's tools, tried out and written down, called a setting and not a wall
-- [ ] Update the handover
+- [x] Update the handover
 
 ## What changed while building
 
