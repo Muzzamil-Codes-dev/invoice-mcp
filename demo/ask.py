@@ -1,4 +1,4 @@
-"""Signs in through the browser and asks the server who that is. No AI.
+"""Signs in through the browser and asks the server what is waiting. No AI.
 
 Run it with: uv run python -m demo.ask
 """
@@ -44,12 +44,12 @@ async def ask(sign_in: BrowserAuth) -> dict[str, Any]:
     async with httpx2.AsyncClient(auth=sign_in, timeout=30) as http:
         try:
             async with Client(streamable_http_client(ADDRESS, http_client=http)) as client:
-                result = await client.call_tool("who_am_i", {})
+                result = await client.call_tool("list_waiting", {})
         finally:
             # Signs out again, so that the next question can come from someone else.
             await sign_in.for_server(ADDRESS).delete_tokens()
     if result.is_error or result.structured_content is None:
-        raise RuntimeError("The server did not say who this is.")
+        raise RuntimeError("The server did not say what is waiting.")
     answer: dict[str, Any] = result.structured_content
     return answer
 

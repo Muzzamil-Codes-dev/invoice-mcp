@@ -14,7 +14,6 @@ class Job(StrEnum):
 
 LOOK = frozenset(
     {
-        "who_am_i",
         "list_waiting",
         "get_document",
         "find_invoices",

@@ -53,7 +53,8 @@ Other skills: `superpowers:test-driven-development` always, `superpowers:systema
 | `src/invoice_mcp/people.py` | `Job`, `Person`, and what each job may do. The only place that says so |
 | `src/invoice_mcp/passes.py` | A pass to a `Person`, or nothing |
 | `src/invoice_mcp/gate.py` | Every call goes through here: job, both speed limits, transaction, log |
-| `src/invoice_mcp/store.py` | The only file with SQL for the views |
+| `src/invoice_mcp/store.py` | The connection, who is looking, and the log |
+| `src/invoice_mcp/questions.py` | The only file with SQL for the views |
 | `src/invoice_mcp/tools.py` | The six tools: typed input, plain output |
 | `src/invoice_mcp/server.py`, `cli.py` | Puts it together. `setup`, `serve`, `log` |
 | `src/invoice_mcp/setup.sql`, `setup.py` | The login, its rights and the log table, and what runs it |
@@ -61,7 +62,7 @@ Other skills: `superpowers:test-driven-development` always, `superpowers:systema
 | `attempts/` | What must fail, what must work, and the script that tries it |
 | `demo/ask.py` | The demo client |
 
-**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses only `number_key` and `shipment_key` from it, so a number is compared in one way everywhere. The tests and attempts also use `migrate` and `load_file`.
+**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses `number_key` and `shipment_key` from it, so a number is compared in one way everywhere, and the list of reason codes. The tests and attempts also use `migrate` and `load_file`.
 
 ## Addresses
 
@@ -215,7 +216,7 @@ Log columns: `at, person_id, person_name, job, client, tool, result (answered, r
 
 ### 5. The five tools that look
 
-**Makes:** `tools.py`, the rest of `store.py`
+**Makes:** `tools.py`, `questions.py`
 
 | Tool | Input |
 |---|---|
@@ -227,12 +228,12 @@ Log columns: `at, person_id, person_name, job, client, tool, result (answered, r
 
 Text from a carrier sits under `written_by_the_carrier` in each answer, apart from our own values. Lists have `rows` and `there_are_more`. Amounts are text. Numbers and shipments are compared the way `invoice-intake` compares them (`number_key`, `shipment_key`).
 
-- [ ] Tests for each tool and each job, on a small set worked out by hand
-- [ ] Tests: not there and not allowed give exactly the same answer; 51 rows give 50 and `there_are_more`; counts leave out what the person may not see
-- [ ] Tests: hostile text in a number, file name and shipment comes back only under `written_by_the_carrier`; `'; DROP TABLE` in a search finds nothing and breaks nothing
-- [ ] Tests: a document whose values moved says why there are none; reasons say that they are from the day the file arrived
-- [ ] Test: each person is only offered the tools of their job
-- [ ] Implement, remove `who_am_i`, commit. All attempts except the suggestions pass
+- [x] Tests for each tool and each job, on a small set worked out by hand
+- [x] Tests: not there and not allowed give exactly the same answer; 51 rows give 50 and `there_are_more`; counts leave out what the person may not see
+- [x] Tests: hostile text in a number, file name and shipment comes back only under `written_by_the_carrier`; `'; DROP TABLE` in a search finds nothing and breaks nothing
+- [x] Tests: a document whose values moved says why there are none; reasons say that they are from the day the file arrived
+- [x] Test: each person is only offered the tools of their job
+- [x] Implement, remove `who_am_i`, commit. All attempts except the suggestions pass
 
 ### 6. Suggestions, and the card in the page
 
@@ -278,6 +279,15 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 | The server only starts, and only answers, as `invoice_assistant` | With the owner's address everything would seem to work, without the limits |
 | The access log names only paths the server has, and websockets are off | A pass that someone puts in the address would be printed. The lines about websockets go round that filter |
 | Left as it is: a Postgres that freezes in the middle of a question | The time limit of 10 seconds is kept by Postgres itself, and a frozen one does not keep it. The network settings do not help, because the computer still answers for it. 20 such calls stop the server until Postgres goes on or is restarted |
+| The SQL for the views is in `questions.py`, not in `store.py` | `store.py` is about one call: connection, settings, log. What the tools ask is another job, and longer |
+| Each answer has `notes`: sentences that say why something is missing or old | One place to look, and an empty value is not taken for missing data |
+| Messages of reasons are under `written_by_the_carrier`, also when they are only our words | They can repeat a carrier's text, and one rule is easier to trust than a guess for each message |
+| `list_waiting` refuses a reason that does not exist | Otherwise a typing mistake would look as if nothing waits |
+| Invoices come with their `document_id` | Nothing else leads from a loaded invoice to `get_document` |
+| The lines and the reasons of a document stop at 50 too, with the first of each reason in front | A file can have thousands, and changed bank details must not fall off the end |
+| `summarise` puts all carriers we do not know in one row | A sender can make up as many as it likes |
+| The demo client asks what is waiting | `who_am_i` is gone. Task 7 makes the real demo |
+| Left as it is: a filter with a misspelt name is ignored, not refused | The toolkit drops it before the tool or the gate sees a difference, and changing that means reaching into its insides. The answer then shows too much of what the person may see, never more |
 
 ## Review focus
 

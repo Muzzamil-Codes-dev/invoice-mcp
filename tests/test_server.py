@@ -6,7 +6,9 @@ from httpx2 import Response
 from starlette.testclient import TestClient
 
 from invoice_mcp.passes import ADDRESS, ISSUER
+from invoice_mcp.people import TOOLS
 from invoice_mcp.server import create_app
+from invoice_mcp.tools import ONLY_YOURS
 from tests.conftest import signed
 
 SIGN_IN_INFORMATION = "http://127.0.0.1:8020/.well-known/oauth-protected-resource/mcp"
@@ -28,7 +30,7 @@ def ask(client: TestClient, token: str | None, **headers: str) -> Response:
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "who_am_i", "arguments": {}},
+        "params": {"name": "list_waiting", "arguments": {}},
     }
     return client.post("/mcp", json=call, headers=sent)
 
@@ -38,21 +40,19 @@ def answer(response: Response) -> Any:
     return response.json()["result"]["structuredContent"]
 
 
-def test_who_am_i(client: TestClient) -> None:
-    assert answer(ask(client, signed())) == {
-        "name": "Ada Lind",
-        "job": "accounts",
-        "carriers": "all",
-        "program": "demo",
-    }
+def test_it_has_a_tool_for_every_name_that_a_job_may_use(client: TestClient) -> None:
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    headers = HEADERS | {"Authorization": f"Bearer {signed()}"}
+    offered = client.post("/mcp", json=call, headers=headers).json()["result"]["tools"]
+    # Accounts may use every tool. The one to suggest comes with task 6.
+    assert {tool["name"] for tool in offered} == TOOLS - {"suggest"}
 
 
 def test_the_next_pass_counts_at_once(client: TestClient) -> None:
     """A changed job must not wait until someone connects again."""
-    assert answer(ask(client, signed()))["job"] == "accounts"
+    assert ONLY_YOURS not in answer(ask(client, signed()))["notes"]
     manager = signed(jobs=["carrier-manager"], carriers=["harbour-line", "acme"])
-    now = answer(ask(client, manager))
-    assert (now["job"], now["carriers"]) == ("carrier-manager", ["acme", "harbour-line"])
+    assert ONLY_YOURS in answer(ask(client, manager))["notes"]
 
 
 def test_without_a_pass_the_answer_says_where_to_sign_in(client: TestClient) -> None:

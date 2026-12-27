@@ -170,7 +170,7 @@ def test_a_second_setup_changes_nothing(owner: Connection, login_url: str) -> No
     owner.execute(
         "INSERT INTO invoice_mcp.log (person_id, person_name, job, client, tool, result, rows,"
         " documents, invoices, took_ms) VALUES"
-        " ('1b2c', 'Ada Lind', 'accounts', 'demo', 'who_am_i', 'answered', 0, '{}', '{}', 3)"
+        " ('1b2c', 'Ada Lind', 'accounts', 'demo', 'summarise', 'answered', 0, '{}', '{}', 3)"
     )
     setup(owner, PASSWORD)
     assert rights(owner) == expected_rights(owner)

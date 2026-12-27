@@ -52,7 +52,9 @@ def find_invoices(number: str) -> str:
 
 
 def check_shipment(shipment: str) -> str:
-    """What the login may not do."""
+    """What the login may not do, or an answer that forgets to say what it showed."""
+    if shipment == "forgotten":
+        return "planted"
     current_call().store.conn.execute("SELECT 'planted' FROM public.carriers")
     return "unreachable"
 
@@ -60,11 +62,6 @@ def check_shipment(shipment: str) -> str:
 def summarise() -> dict[str, int]:
     current_call().showed(rows=0, documents=[], invoices=[])
     return "planted"  # type: ignore[return-value]
-
-
-def who_am_i() -> str:
-    """Forgets to say what it showed."""
-    return "planted"
 
 
 def suggest(why: str) -> str:
@@ -79,7 +76,7 @@ def suggest(why: str) -> str:
     return "saved"
 
 
-MADE_UP = (list_waiting, get_document, find_invoices, check_shipment, summarise, who_am_i, suggest)
+MADE_UP = (list_waiting, get_document, find_invoices, check_shipment, summarise, suggest)
 
 
 @pytest.fixture
@@ -204,7 +201,7 @@ def test_broken_calls_have_a_row_and_a_plain_message(
         ("find_invoices", {"number": "7"}),
         ("check_shipment", {"shipment": "7"}),
         ("summarise", {}),
-        ("who_am_i", {}),
+        ("check_shipment", {"shipment": "forgotten"}),
     ],
     ids=["a crash", "what Postgres refuses", "an answer of the wrong shape", "nothing reported"],
 )

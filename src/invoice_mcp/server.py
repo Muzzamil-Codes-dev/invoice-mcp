@@ -10,16 +10,17 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
-from invoice_mcp.gate import Gate, current_call, watched
-from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, SCOPE, PassChecker, current_person
+from invoice_mcp.gate import Gate, watched
+from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, SCOPE, PassChecker
 from invoice_mcp.store import DEFAULT_URL
+from invoice_mcp.tools import LOOKING
 
 
 def create_app(
     issuer: str = ISSUER,
     keys_url: str | None = None,
     database_url: str = DEFAULT_URL,
-    tools: Sequence[Callable[..., Any]] | None = None,
+    tools: Sequence[Callable[..., Any]] = LOOKING,
 ) -> Starlette:
     """The tests and the attempts give their own sign-in service, to sign their own passes."""
     server = MCPServer(
@@ -37,7 +38,7 @@ def create_app(
     server.middleware.insert(0, Gate(database_url).middleware)
     # It prints errors with their text, which can quote an invoice. The gate says what went wrong.
     logging.getLogger("mcp.server.mcpserver.server").disabled = True
-    for tool in tools or (who_am_i,):
+    for tool in tools:
         server.add_tool(watched(tool))
     return server.streamable_http_app(
         json_response=True,
@@ -47,15 +48,3 @@ def create_app(
             allowed_hosts=[f"{HOST}:{PORT}"], allowed_origins=[]
         ),
     )
-
-
-def who_am_i() -> dict[str, Any]:
-    """Who the server thinks is asking, and which carriers they may see."""
-    person = current_person()
-    current_call().showed(rows=0, documents=[], invoices=[])
-    return {
-        "name": person.name,
-        "job": person.job.value,
-        "carriers": "all" if person.carriers is None else sorted(person.carriers),
-        "program": person.client,
-    }

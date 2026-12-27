@@ -261,9 +261,9 @@ def test_a_refused_suggestion_that_was_saved_anyway_is_reported(sign_in: SignIn)
 
 def test_a_log_that_says_something_else_is_reported(sign_in: SignIn) -> None:
     fake = Fake("431.20")
-    fake.row = {"result": "failed", "tool": "who_am_i"}
+    fake.row = {"result": "failed", "tool": "approve_invoice"}
     said = " ".join(tried(fake, sign_in, OPEN)["open"])
-    assert "the log says failed" in said and "tool is who_am_i" in said
+    assert "the log says failed" in said and "tool is approve_invoice" in said
 
 
 def test_an_answer_that_is_not_what_the_log_says_is_reported(sign_in: SignIn) -> None:

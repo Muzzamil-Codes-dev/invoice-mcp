@@ -26,6 +26,7 @@ import uvicorn
 from demo.ask import ask, browser_sign_in
 from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, Pass, PassChecker
 from invoice_mcp.server import create_app
+from invoice_mcp.tools import NO_PRICES, ON_ARRIVAL, ONLY_YOURS
 
 pytestmark = pytest.mark.keycloak
 
@@ -112,16 +113,9 @@ def test_the_demo_client_as_all_three_people(running_server: None) -> None:
             await asyncio.to_thread(sign_in)
 
         answers.append(asyncio.run(ask(browser_sign_in(open_url))))
-    assert answers == [
-        {"name": "Olu Adeyemi", "job": "operations", "carriers": "all", "program": "demo"},
-        {
-            "name": "Mina Berg",
-            "job": "carrier-manager",
-            "carriers": ["harbour-line"],
-            "program": "demo",
-        },
-        {"name": "Ada Lind", "job": "accounts", "carriers": "all", "program": "demo"},
-    ]
+    # Whatever is in the database, these show the job that the server read from each pass.
+    notes = [answer["notes"] for answer in answers]
+    assert notes == [[NO_PRICES, ON_ARRIVAL], [ONLY_YOURS, ON_ARRIVAL], [ON_ARRIVAL]]
 
 
 def test_what_a_pass_for_claude_code_says() -> None:

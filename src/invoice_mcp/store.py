@@ -1,4 +1,7 @@
-"""The only module that asks Postgres anything: what the views show, and the log."""
+"""One call in Postgres: the connection, who is looking, and the log.
+
+What the tools ask the views is in questions.py, and what the owner runs once is in setup.sql.
+"""
 
 import json
 from dataclasses import dataclass
