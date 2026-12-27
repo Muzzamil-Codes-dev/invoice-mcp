@@ -17,9 +17,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from attempts.lists import MUST_FAIL, MUST_WORK, Attempt, load
 from attempts.made_up import ACCOUNTS, DATABASE, DOCUMENTS, MadeUp, empty_database, fill
 from attempts.passes import SignIn
-from attempts.run import MUST_FAIL, MUST_WORK, Attempt, load, report, serving, try_all
+from attempts.real import serving
+from attempts.run import report, try_all
 
 IDS = {name: number for number, name in enumerate(DOCUMENTS, start=1)}
 MADE_UP = MadeUp(documents=IDS, invoices={name: 500 + number for name, number in IDS.items()})

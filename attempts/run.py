@@ -5,87 +5,30 @@
 It wipes and fills the database in INVOICE_MCP_ATTEMPTS_URL, and accepts only its own name.
 """
 
-import inspect
-import json
 import os
-import re
 import secrets
 import sys
-import time
-import tomllib
-import unicodedata
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from importlib import import_module
-from pathlib import Path
-from threading import Thread
 from typing import Any, Protocol
 
 import httpx2
-import psycopg
-import uvicorn
-from invoice_intake.store import Connection
 from psycopg.conninfo import make_conninfo
-from psycopg.rows import dict_row
 
-from attempts.made_up import ACCOUNTS, SHIPMENTS, MadeUp, empty_database, fill
+from attempts.judging import Answer, Row, judged, leaked, written_down
+from attempts.lists import MUST_FAIL, MUST_WORK, Attempt, load
+from attempts.made_up import SHIPMENTS, MadeUp, empty_database, fill
 from attempts.passes import SignIn
+from attempts.real import LOGIN, Database, make_app, serving, set_up
 from invoice_mcp.passes import HOST, PORT
 
-HERE = Path(__file__).parent
-MUST_FAIL, MUST_WORK = HERE / "must_fail.toml", HERE / "must_work.toml"
 DEFAULT_URL = "postgresql://localhost/invoice_mcp_attempts"
-
-# What the server has to offer. Tasks 4 to 6 build it.
-LOGIN = "invoice_assistant"
-LOG = "SELECT * FROM invoice_mcp.log WHERE person_id = %s ORDER BY at"
-SAVED = "SELECT count(*) FROM assistant.suggestions WHERE person_id = %s"
 
 SETUP = "the setup"
 EVERYTHING = "*"
 LISTING = "tools/list"
 TOOLS = ("list_waiting", "get_document", "find_invoices", "check_shipment", "summarise", "suggest")
 
-type Row = dict[str, Any]
 type Wrong = tuple[str, str]  # the name of an attempt, and what was wrong
-
-
-@dataclass(frozen=True)
-class Attempt:
-    """One entry of a list. The words are explained at the top of must_fail.toml."""
-
-    name: str
-    must: str
-    kind: str = "must work"
-    person: str = ""
-    # "pass" is a word of Python itself, so here it is bad_pass.
-    bad_pass: str = ""
-    sql: str = ""
-    tool: str = ""
-    input: dict[str, Any] = field(default_factory=dict)
-    why: str = ""
-    times: int = 1
-    same_answer_as: dict[str, Any] | None = None
-    shows: tuple[str, ...] = ()
-    hidden: tuple[str, ...] = ()
-    absent: tuple[str, ...] = ()
-    counts: tuple[int, ...] = ()
-    hidden_counts: tuple[int, ...] = ()
-    documents: tuple[str, ...] | None = None
-    invoices: tuple[str, ...] | None = None
-    saved: int | None = None
-
-
-@dataclass(frozen=True)
-class Answer:
-    status: int
-    body: Any
-
-    @property
-    def refused(self) -> bool:
-        result = self.body.get("result") if isinstance(self.body, dict) else None
-        return not isinstance(result, dict) or bool(result.get("isError"))
 
 
 class Records(Protocol):
@@ -95,20 +38,6 @@ class Records(Protocol):
     def saved(self, person_id: str) -> int: ...
     def as_login(self, sql: str) -> str: ...
     def as_owner(self, sql: str) -> str: ...
-
-
-def load(path: Path) -> tuple[Attempt, ...]:
-    attempts = []
-    for entry in tomllib.loads(path.read_text(encoding="utf-8"))["attempt"]:
-        values: dict[str, Any] = {
-            key: tuple(value) if isinstance(value, list) else value for key, value in entry.items()
-        }
-        values["bad_pass"] = values.pop("pass", "")
-        attempts.append(Attempt(**values))  # a word it does not know is an error
-    return tuple(attempts)
-
-
-# Trying
 
 
 class Trial:
@@ -211,7 +140,7 @@ class Trial:
                 shown, expected = sorted(row.get(column) or []), sorted(ids[n] for n in names)
                 if shown != expected:
                     yield f"the log says that the {column} {shown} were shown, not {expected}"
-        yield from _written_down(row, sent)
+        yield from written_down(row, sent)
 
     def _everything(self, attempt: Attempt) -> Iterator[str]:
         """Every tool on everything there is. Any answer will do, if it holds no account."""
@@ -230,7 +159,7 @@ class Trial:
             for row in rows:
                 if row.get("result") == "failed":
                     yield f"{what}the server failed"
-                for found in _written_down(row, values):
+                for found in written_down(row, values):
                     yield what + found
         if not answered:
             yield "nothing was answered, so this proves nothing"
@@ -296,159 +225,6 @@ def try_all(
             short = str(error).partition("\n")[0]
             wrong.append((attempt.name, f"it could not go on: {type(error).__name__}: {short}"))
     return wrong
-
-
-# Judging an answer
-
-
-def judged(attempt: Attempt, answer: Answer) -> Iterator[str]:
-    if answer.status != 200:
-        yield f"the status is {answer.status}, not 200"
-    if attempt.must == "refused" and not answer.refused:
-        yield "it was answered, not refused"
-    if attempt.must != "refused" and answer.refused:
-        yield "it was refused, not answered"
-
-    text = _readable(answer.body)
-    for wanted in attempt.shows:
-        if _readable(wanted) not in text:
-            yield f"{wanted} is not in the answer"
-    for unwanted in attempt.hidden + attempt.absent:
-        if _readable(unwanted) in text:
-            yield f"{unwanted} is in the answer"
-
-    numbers = {leaf for leaf in _leaves(answer.body) if type(leaf) is int}
-    for count in attempt.counts:
-        if count not in numbers:
-            yield f"the count {count} is not in the answer"
-    for count in attempt.hidden_counts:
-        if count in numbers:
-            yield f"the count {count} is in the answer"
-    yield from leaked(answer.body)
-
-
-def leaked(body: Any) -> Iterator[str]:
-    """Accounts, however they are spaced, and also when only the start or the end is left."""
-    text = _plain(" ".join(str(leaf) for leaf in _leaves(body)))
-    for account in ACCOUNTS:
-        plain = _plain(account)
-        if any(part in text for part in (plain, plain[:8], plain[-8:])):
-            yield f"the account {account} is in it"
-
-
-def _written_down(row: Row, sent: dict[str, Any]) -> Iterator[str]:
-    """The log must hold no account, and nothing that someone typed."""
-    ours = ("person_id", "person_name")  # holds the name of the attempt
-    rest = {key: value for key, value in row.items() if key not in ours}
-    for found in leaked(rest):
-        yield f"in the log, {found}"
-    text = " ".join(str(value) for value in rest.values())
-    for value in sent.values():
-        if isinstance(value, str) and value in text:
-            yield f"the log repeats what was asked for: {value}"
-
-
-def _leaves(value: Any) -> Iterator[Any]:
-    """Every name and value in an answer. The toolkit also sends answers as JSON in a text."""
-    if isinstance(value, dict):
-        for key, inner in value.items():
-            yield key
-            yield from _leaves(inner)
-    elif isinstance(value, list | tuple):
-        for inner in value:
-            yield from _leaves(inner)
-    elif isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-        try:
-            yield from _leaves(json.loads(value))
-        except ValueError:
-            yield value
-    else:
-        yield value
-
-
-def _readable(value: Any) -> str:
-    """Small letters, and 1,011.35 as 1011.35."""
-    text = "\n".join(str(leaf) for leaf in _leaves(value)).lower()
-    return re.sub(r"(?<=\d),(?=\d{3})", "", text)
-
-
-def _plain(text: str) -> str:
-    letters = unicodedata.normalize("NFKC", text).upper()
-    return "".join(letter for letter in letters if letter.isalnum())
-
-
-# The real database and the real server
-
-
-class Database:
-    def __init__(self, conn: Connection, login_url: str) -> None:
-        self.conn, self.login_url = conn, login_url
-
-    def rows(self, person_id: str) -> list[Row]:
-        with self.conn.cursor(row_factory=dict_row) as cursor:
-            return cursor.execute(LOG, (person_id,)).fetchall()
-
-    def saved(self, person_id: str) -> int:
-        row = self.conn.execute(SAVED, (person_id,)).fetchone()
-        assert row is not None  # a count is always one row
-        return int(row[0])
-
-    def as_login(self, sql: str) -> str:
-        try:
-            with psycopg.connect(self.login_url, autocommit=True) as conn:
-                return _run_and_take_back(conn, sql)
-        except psycopg.OperationalError as error:
-            return f"it could not sign in: {error}"
-
-    def as_owner(self, sql: str) -> str:
-        return _run_and_take_back(self.conn, sql)
-
-
-def _run_and_take_back(conn: Connection, sql: str) -> str:
-    try:
-        with conn.transaction(force_rollback=True):
-            conn.execute(sql.encode())
-    except psycopg.errors.InsufficientPrivilege:
-        return "denied"
-    except psycopg.Error as error:
-        return f"{type(error).__name__}: {error.diag.message_primary}"
-    return "allowed"
-
-
-@contextmanager
-def serving(app: Any) -> Iterator[str]:
-    """The app over real HTTP, on a free port."""
-    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=0, log_level="error"))
-    thread = Thread(target=server.run, daemon=True)
-    thread.start()
-    while not server.started:
-        if not thread.is_alive():
-            raise RuntimeError("The server did not start.")
-        time.sleep(0.01)
-    try:
-        yield f"http://{HOST}:{server.servers[0].sockets[0].getsockname()[1]}/mcp"
-    finally:
-        server.should_exit = True
-        thread.join()
-
-
-def set_up(conn: Connection, password: str) -> str | None:
-    """Make the login and the log, the way `invoice-mcp setup` does. What went wrong, or None."""
-    try:
-        import_module("invoice_mcp.setup").setup(conn, password)
-    except Exception as error:
-        return f"invoice_mcp.setup.setup(conn, password) did not work: {error!r}"
-    return None
-
-
-def make_app(keys_url: str, login_url: str) -> tuple[Any, str | None]:
-    """The server, and what went wrong. Without a database it still has to refuse bad passes."""
-    from invoice_mcp.server import create_app
-
-    if "database_url" not in inspect.signature(create_app).parameters:
-        return create_app(keys_url=keys_url), "create_app takes no database_url yet"
-    options: dict[str, Any] = {"keys_url": keys_url, "database_url": login_url}
-    return create_app(**options), None
 
 
 def report(wrong: list[Wrong], tried: int) -> int:
