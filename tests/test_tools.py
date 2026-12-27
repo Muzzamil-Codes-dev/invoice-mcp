@@ -732,6 +732,7 @@ def test_other_jobs_cannot_suggest(ask: Ask, owner: Connection, who: dict[str, A
         "\u3164",
         "\u2800",
         "Fine \u202etcejer",
+        "\u202dNo",
         "\n\t",
         "w" * 301,
         "a\0b",

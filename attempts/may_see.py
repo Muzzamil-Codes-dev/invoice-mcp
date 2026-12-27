@@ -25,10 +25,12 @@ def secrets_from(person: str, made_up: MadeUp) -> Secrets:
         others = [name for name, item in DOCUMENTS.items() if item.carrier not in who["carriers"]]
         carriers = [carrier for carrier in CARRIERS if carrier not in who["carriers"]]
         hidden = _all_about(others, carriers, made_up)
-        own = {shipment for carrier in who["carriers"] for shipment in SHIPMENTS[carrier]}
+        may_name = {shipment for carrier in who["carriers"] for shipment in SHIPMENTS[carrier]}
         # Her own carrier can also write the shipment of another on an invoice.
-        own |= {ref for name in DOCUMENTS if name not in others for ref in DOCUMENTS[name].lines}
-        return Secrets(hidden.texts - own | {DESCRIPTION}, hidden.numbers)
+        may_name |= {
+            ref for name in DOCUMENTS if name not in others for ref in DOCUMENTS[name].lines
+        }
+        return Secrets(hidden.texts - may_name | {DESCRIPTION}, hidden.numbers)
     if "operations" in who["jobs"]:
         return Secrets(frozenset({DESCRIPTION}), AMOUNTS)
     return Secrets(frozenset({DESCRIPTION}), frozenset())
@@ -49,14 +51,15 @@ def written_by_carriers() -> set[str]:
 def reasons_for(who: Mapping[str, Any], name: str, made_up: MadeUp) -> set[str]:
     """The codes this person may see. That a carrier bills another's shipment at a wrong price is
     only for Accounts, because with many guesses it would give the right price away."""
+    if "accounts" in who["jobs"]:
+        return made_up.reasons[name]
     document = DOCUMENTS[name]
     own = SHIPMENTS.get(document.carrier, {})
     own_price_is_off = any(
         shipment in own and Decimal(amount) != Decimal(own[shipment])
         for shipment, amount in document.lines.items()
     )
-    hidden = set() if "accounts" in who["jobs"] or own_price_is_off else {"price_differs"}
-    return made_up.reasons[name] - hidden
+    return made_up.reasons[name] - (set() if own_price_is_off else {"price_differs"})
 
 
 def summary(who: Mapping[str, Any], made_up: MadeUp) -> dict[str, Any]:

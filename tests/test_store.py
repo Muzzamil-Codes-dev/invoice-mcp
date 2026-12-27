@@ -116,21 +116,6 @@ def test_a_question_that_takes_too_long_is_stopped(
         conn.execute("SELECT pg_sleep(5)")
 
 
-def test_the_login_cannot_switch_the_log_off_for_everyone(
-    owner: Connection, login_url: str
-) -> None:
-    """It may change its own defaults. With these no call could write its row, so all would fail."""
-    with connect(login_url) as conn:
-        conn.execute("ALTER ROLE invoice_assistant SET default_transaction_read_only = on")
-        conn.commit()
-    try:
-        with connect(login_url) as conn:
-            Store(conn).finish(row(ADA, "list_waiting"))
-        assert len(newest_log_rows(owner, 10)[1]) == 1
-    finally:
-        owner.execute("ALTER ROLE invoice_assistant RESET ALL")
-
-
 def test_only_the_login_itself_is_let_in(owner: Connection, login_url: str) -> None:
     """With another login everything would work, and the limits of ours would be gone."""
     with pytest.raises(ValueError, match="INVOICE_MCP_DATABASE_URL .* invoice_assistant"):

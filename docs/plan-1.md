@@ -62,7 +62,7 @@ Other skills: `superpowers:test-driven-development` always, `superpowers:systema
 | `attempts/` | What must fail, what must work, and the script that tries it |
 | `demo/ask.py`, `demo/start.py` | The demo client, and what starts everything for it |
 
-**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses `number_key` and `shipment_key` from it, so a number is compared in one way everywhere, the reasons with their codes, and the rules of the page for a suggestion: `may_show`, `BANK_CODES` and `is_visible`. The tests and attempts also use `migrate` and `load_file`.
+**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses `number_key` and `shipment_key` from it, so a number is compared in one way everywhere, the reasons with their codes, and the rules of the page for a suggestion: `may_show`, `BANK_CODES` and `is_readable`. The tests and attempts also use `migrate` and `load_file`.
 
 ## Addresses
 
@@ -144,7 +144,7 @@ In `invoice-intake`, its own branch and pull request.
 - `documents` only has the latest reading of each file. A loaded one shows the values of its invoice.
 - `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty. `invoice-intake` itself no longer keeps the number of such a row, so nothing of it is left when the file is sent again.
 - The two keys and `shipments.ref` are masked but not cut, because a cut one would no longer be found. Task 5 cuts `ref` when it shows it.
-- `price_differs` is not masked: it holds only our words and amounts, and "Line 12 charges" looks like an IBAN.
+- In `price_differs` only the accounts we know are looked for: it holds only our words and amounts, and "Line 12 charges" looks like an IBAN. When the shipment is another carrier's, only Accounts gets this reason (migration 006).
 - `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds a known account, compared without spaces and signs, from 8 characters on and with a digit in it, or something shaped like an IBAN.
 - Which accounts are known: those in `carriers` and `invoices` count everywhere. Those only seen in a file (`was_read`) or a correction (`decisions`) count for that carrier's own text. Otherwise a carrier could send `NF1004` as its account and blank out everyone's shipment `NF-10049`.
 - Without prices, a message is replaced by a fixed sentence for its code.
@@ -262,8 +262,8 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 
 ### 8. Break it, then explain it
 
-- [ ] A fresh agent is told to break it, and the `security-review` skill runs over everything. Real findings get a test and a fix
-- [ ] README: what it is, a picture of the card, how to run it, how a request is checked, the attempts and their result, what the review found. The limit that Claude Code can go around the server stands near the top
+- [x] A fresh agent is told to break it. Real findings get a test and a fix. The `security-review` skill could not run, see below
+- [x] README: what it is, a picture of the card, how to run it, how a request is checked, the attempts and their result, what the review found. The limit that Claude Code can go around the server stands near the top
 - [ ] The setting that gives Claude Code only this server's tools, tried out and written down, called a setting and not a wall
 - [ ] Update the handover
 
@@ -295,6 +295,11 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 | `suggest` asks `may_show` of `invoice-intake` whether an accept is allowed | The page uses the same rule, so it is written once. `suggest` only knows the reasons from the day the file arrived. The page checks again when it opens |
 | `demo/start.py` uses a database of its own, `invoice_demo` | The real one is not touched. It does change the password of the login, which belongs to the whole Postgres server. So it has a setting of its own for the address, and says on the screen what it changes |
 | Migration 005 in `invoice-intake` | The timing test took 1.1 seconds on GitHub, and the target is 1. Texts too short to hold an account are no longer compared with every account |
+| Migration 006 in `invoice-intake` | The attack on the finished server found two leaks: an account of only digits typed as an amount, and a guess at another carrier's price. Two attempts were added, so there are 87 now |
+| Left as it is: whoever has the login's password can stop the server | Postgres lets a login change its own password and settings. Closing the settings one by one would not help while the password is open. `setup` puts both back, and no data can be read this way |
+| A person's decision no longer waits for a suggestion that is being written | The login could start one and never finish it |
+| A name in a pass that Postgres cannot keep, or that a person cannot read, means nobody | The call failed halfway, and nothing said who had made it. Or the log would show another name than the pass has |
+| The `security-review` skill was not run | It compares with a copy on GitHub, and there is none. An agent read the server, the setup of the login and the sign-in settings by hand instead |
 | Left as it is: looking up one shipment gets slower with many carriers and shipments | The view hides accounts in every shipment before it looks for one. 0.12 seconds with 4,000 shipments and 500 carriers, 1.1 with 16,000 and 2,000. There is a fix, but it makes the view harder to explain, and Northgate is far from that size |
 
 ## Review focus

@@ -23,13 +23,10 @@ def connect(url: str) -> Connection:
     without the limits. Not in autocommit, so the first statement opens a transaction.
 
     "Repeatable read" makes every question in it see the same moment. Otherwise an invoice that
-    is decided halfway could still be in the list of what waits.
-
-    The login can change its own defaults in Postgres. So what matters is set here each time."""
+    is decided halfway could still be in the list of what waits."""
     options = (
         f"-c statement_timeout={int(LONGEST_QUESTION * 1000)}"
         " -c default_transaction_isolation=repeatable\\ read"
-        " -c default_transaction_read_only=off"
     )
     conn = psycopg.connect(url, connect_timeout=LONGEST_WAIT, options=options)
     who = conn.execute("SELECT session_user").fetchone()

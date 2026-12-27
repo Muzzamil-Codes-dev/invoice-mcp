@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 from invoice_intake.checks import shipment_key
 from invoice_intake.model import MAY_ACCEPT, Reason
 from invoice_intake.review import BANK_CODES, may_show
-from invoice_intake.store import is_visible
+from invoice_intake.store import is_readable
 from invoice_intake.values import number_key
 from pydantic import AfterValidator, BeforeValidator, Field
 
@@ -68,9 +68,8 @@ def _known_reason(code: str) -> str:
 
 
 def _says_something(text: str) -> str:
-    """The invoice page does not show a suggestion whose reason nobody can see. The two
-    characters turn the text after them around, so a person would read something else."""
-    if not is_visible(text) or "\u202d" in text or "\u202e" in text:
+    """The invoice page does not show a suggestion whose reason nobody can read."""
+    if not is_readable(text):
         raise ValueError
     return text
 

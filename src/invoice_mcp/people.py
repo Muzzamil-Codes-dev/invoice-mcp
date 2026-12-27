@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from invoice_intake.store import is_readable
+
+LONGEST_TEXT = 200  # a name, an id or a carrier in a pass
+
 
 class Job(StrEnum):
     OPERATIONS = "operations"
@@ -75,8 +79,11 @@ def _texts(value: Any) -> frozenset[str] | None:
 
 
 def _is_text(value: Any) -> bool:
-    """Half a character and the character zero cannot be kept in Postgres, so not in the log."""
-    if not isinstance(value, str) or not value or "\0" in value:
+    """Something a person can read in the log and on the invoice page, and Postgres can keep."""
+    # The character zero and half a character are what Postgres cannot keep.
+    if not isinstance(value, str) or len(value) > LONGEST_TEXT:
+        return False
+    if "\0" in value or not is_readable(value):
         return False
     try:
         value.encode()

@@ -81,10 +81,12 @@ The job and the carriers are set in the sign-in service and travel in the pass. 
 - When the columns of a row have moved, none of its values are shown. An account could be sitting where the invoice number belongs.
 - A text that contains an account we know is masked, however it is spaced. Accounts on file and on loaded invoices count everywhere. One that was only seen in a carrier's file counts for the text of that carrier's own files, or a carrier could use it to blank out other people's data, or an invoice of its own that we already loaded.
 - A text that contains something shaped like an IBAN is masked.
+- An amount that contains an account we know is left out. Zeros in front count too, although an amount loses them.
 
 What is left, because we cannot recognise it or because catching it would hide too much:
 - a new account of an unusual shape that a carrier types into, say, the invoice number
 - an account written with look-alike letters from another alphabet
+- an account that was read as a date, or split over two amounts
 - part of an account, such as the last 8 digits, or an account of fewer than 8 characters
 - an account that used to be on file, or one that the rows of an invoice disagree on
 
@@ -142,7 +144,9 @@ It cannot read any table directly, and it cannot change or delete anything, its 
 
 **The views also filter and replace.** Prices, and reasons with prices in them, are replaced inside the view, not in our code. At the start of each transaction the server tells Postgres which carriers this person may see, and whether they may see prices. The views use both. If the server forgets, they show nothing.
 
-Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice.
+**A reason can give a price away without naming it.** A carrier can bill one shipment of another carrier at many prices, and the only line without "price differs" is then the right one. So when a line is about another carrier's shipment, only Accounts is told that the price differs. Everybody else is told that the shipment is not theirs, which is reason enough to stop.
+
+Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice. They could stop the server, because Postgres lets every login change its own password and settings. Running `setup` again puts both back.
 
 ### Sign-in
 

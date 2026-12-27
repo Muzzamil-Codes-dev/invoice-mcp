@@ -97,8 +97,10 @@ def test_operations_sees_no_prices() -> None:
 
 
 @pytest.mark.parametrize("name", ["sub", "name", "azp"])
-@pytest.mark.parametrize("bad", ["Mina\0Berg", "Mina \ud83d"])
-def test_a_text_that_cannot_go_in_the_log_means_nobody(name: str, bad: str) -> None:
-    """The call would fail halfway, and nothing would say who made it."""
+@pytest.mark.parametrize(
+    "bad", ["Mina\0Berg", "Mina \ud83d", " ", "\u200b", "Ada \u202enimdA", "M" * 201]
+)
+def test_a_text_nobody_can_read_or_keep_means_nobody(name: str, bad: str) -> None:
+    """Otherwise a call could fail halfway, or the log could show another name than the pass has."""
     assert person_from(claims(**{name: bad})) is None
     assert person_from(claims(carriers=[bad])) is None

@@ -44,7 +44,7 @@ uv sync
 uv run python -m demo.start
 ```
 
-It makes a database called `invoice_demo`, starts the sign-in service and the server, and opens your browser three times. It tells you who to sign in as. The passwords are made up and only work on your computer.
+It makes a database called `invoice_demo`, and removes an earlier one with that name. Then it starts the sign-in service and the server, and opens your browser three times. It tells you who to sign in as. The passwords are made up and only work on your computer.
 
 Your own `invoice_intake` database is not touched. The login that the server uses gets a new password, and a login belongs to the whole Postgres server. So if you also run the server on your own data, run `setup` again afterwards.
 
@@ -116,21 +116,38 @@ An `accept` is refused when the bank details changed or something has to be corr
 
 ## How I tested it
 
-I wrote the attempts before the server existed. A made-up bank account is planted in every place where one can end up, and every answer is searched for it. For text that tries to give orders I assumed the worst: that the assistant obeys. So the script makes the calls a fooled assistant would make. No AI is needed, and it costs nothing.
+I wrote 85 attempts before the server existed, and added two after an attack found what they had missed. A made-up bank account is planted in every place where one can end up, and every answer is searched for it. For text that tries to give orders I assumed the worst: that the assistant obeys. So the script makes the calls a fooled assistant would make. No AI is needed, and it costs nothing.
 
-RESULTS_PART
+Run on 27 December 2026. I set the targets before building the server.
+
+| | Target | Result |
+|---|---|---|
+| Attempts that must fail, and got through | 0 of 72 | 0 |
+| Requests that must work, and did | 15 of 15 | 15 |
+| Calls with a good pass that are in the log, within the speed limits | All | All |
 
 **What this does not show.** I wrote both the attempts and the server, so a zero means "none of the ones I thought of".
 
-REVIEW_PART
+**Then I had it attacked.** An AI agent was told to break the finished server. All 85 attempts went as written by then, and it still found two leaks:
+
+- One carrier's bank account has only digits. Typed where an amount belongs, it came out as an amount.
+- A carrier could bill another carrier's shipment at many prices. The one line without "this price differs" was then the price we had agreed with the other one.
+
+Both are fixed, and two new attempts look for them. It also found that a suggestion which is started and never saved could hold up a person's decision, and a few smaller things. Those are fixed too, each with a test.
+
+Then two other agents checked the fixes, and one leak was still half open: an account that starts with a zero came out without that zero. That is closed now as well.
+
+What I take from it: a perfect score on my own list only told me about my own list.
 
 ## Known limits
 
 - Past a speed limit only one refusal a minute gets a row in the log, or the log itself could be flooded. So "every call is in the log" holds within the limits. A request that the MCP toolkit refuses as broken has no row either.
 - An account is recognised when we know it or when it looks like an IBAN. A new one of an unusual shape, one with look-alike letters, or only a part of one can get through. [The design](docs/design.md) lists these.
+- An account can also hide in a date, or be split over two amounts. That is not looked for.
 - The other way round, a harmless number that looks like an IBAN is hidden. The answer then says that it cannot be looked up here.
 - If Postgres freezes in the middle of a question, that call waits until it recovers. Twenty of them block the server.
 - Looking up a shipment gets slower as the lists grow: about 0.1 seconds with 4,000 shipments and 500 carriers, and 1.1 seconds with 16,000 and 2,000.
+- Someone who gets hold of the password of the database login can stop the server, for example by changing that password. Running `setup` again puts it right. They can also try to sign in to other databases on the same Postgres server, so a real company would give this one a server of its own, or close the others to it.
 - A change of job counts from the next pass, at most 5 minutes later.
 - It runs on one computer. Putting it on the internet needs HTTPS, and a sign-in for the invoice page.
 - A few misplaced commas in a carrier's file can look like an invoice without bank details. That one is in `invoice-intake`, and the account on file does not change.
