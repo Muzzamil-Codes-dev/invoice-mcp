@@ -13,6 +13,7 @@ import re
 import threading
 import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta, tzinfo
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from typing import Any
@@ -157,6 +158,32 @@ def test_only_the_access_pass_is_accepted() -> None:
     assert "aud" in jwt.decode(passes["id_token"], options={"verify_signature": False})
     assert check(passes["id_token"]) is None
     assert check(passes["refresh_token"]) is None
+
+
+def test_a_pass_of_another_program_is_refused() -> None:
+    """Keycloak has a page of its own where people see their details. Its pass is a real one,
+    signed with the same key, but not meant for us."""
+    program = {"client_id": "account-console", "redirect_uri": f"{ISSUER}/account/"}
+    refused = httpx2.get(sign_in_address(**program), follow_redirects=False)
+    assert answer_in(refused.headers["location"])["error"] == "invalid_scope"
+
+    code = answer_in(Browser().open(sign_in_address(**program, scope="openid"), "ada"))["code"]
+    passes = trade(grant_type="authorization_code", code=code, **program).json()
+    assert check(passes["access_token"]) is None
+
+
+def test_a_real_pass_stops_working(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clock is moved here. That one really stops after 5 minutes was tried once by waiting."""
+    token = passes_for("ada")["access_token"]
+    assert check(token) is not None
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "Later":
+            return super().now(tz) + timedelta(seconds=301)
+
+    monkeypatch.setattr("jwt.api_jwt.datetime", Later)
+    assert check(token) is None
 
 
 def test_a_pass_is_renewed_without_signing_in_again() -> None:

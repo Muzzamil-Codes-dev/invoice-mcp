@@ -151,17 +151,17 @@ In `invoice-intake`, its own branch and pull request.
 - A row in `shipments` shows when its carrier may be seen, or when a visible invoice bills it. In the second case its carrier, price and currency are empty. It also has shipments we do not know but that were billed. Only invoices that are not replaced count. `billed_on` lists only invoices this person may see.
 - Every view is a `security_barrier` view. No helper that the login can call reads a table.
 
-- [ ] Test: the login cannot read the internal view with the accounts
-- [ ] Tests, each as a plain login that may only read the views: nothing set gives no rows, also on a connection where it was set before; one carrier gives only its rows, in all seven views; `*` also gives documents of unknown carriers
-- [ ] Test: a planted account in every place where one can be never comes out, for each demo account shape, also with spaces and dashes in it, also when cutting would split it
-- [ ] Test: a file with a moved row is corrected with another account, loaded, and sent again: the account in the moved cell never shows
-- [ ] Test: a carrier that sends a shipment number as its account hides nothing of another carrier
-- [ ] Test: without prices, no amount from the data appears in any column, reasons included
-- [ ] Test: every reason code in `MAY_ACCEPT` has its fixed sentence, so a new code cannot be forgotten
-- [ ] Tests: a shipment billed by another carrier says so without naming it; a corrected and loaded document shows the corrected values; a corrected duplicate has `was_corrected`; a replaced invoice shows by what
-- [ ] Test: a database with files in it migrates and keeps every row
-- [ ] Measure: 50 documents out of 2,000, with 2,000 different accounts, in under a second
-- [ ] Implement, commit, pull request
+- [x] Test: the login cannot read the internal view with the accounts
+- [x] Tests, each as a plain login that may only read the views: nothing set gives no rows, also on a connection where it was set before; one carrier gives only its rows, in all seven views; `*` also gives documents of unknown carriers
+- [x] Test: a planted account in every place where one can be never comes out, for each demo account shape, also with spaces and dashes in it, also when cutting would split it
+- [x] Test: a file with a moved row is corrected with another account, loaded, and sent again: the account in the moved cell never shows
+- [x] Test: a carrier that sends a shipment number as its account hides nothing of another carrier
+- [x] Test: without prices, no amount from the data appears in any column, reasons included
+- [x] Test: every reason code in `MAY_ACCEPT` has its fixed sentence, so a new code cannot be forgotten
+- [x] Tests: a shipment billed by another carrier says so without naming it; a corrected and loaded document shows the corrected values; a corrected duplicate has `was_corrected`; a replaced invoice shows by what
+- [x] Test: a database with files in it migrates and keeps every row
+- [x] Measure: 50 documents out of 2,000, with 2,000 different accounts, in under a second
+- [x] Implement, commit, pull request
 
 ### 3. The attempts, before the server can answer them
 
@@ -241,23 +241,23 @@ Text from a carrier sits under `written_by_the_carrier` in each answer, apart fr
 
 An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_unread`, when a reason may not be accepted, or when the original no longer reads the same.
 
-- [ ] API tests: each case above; decided documents have none; the newest wins; without this server everything answers as before
-- [ ] Page tests: the card shows the words from the design; HTML in it shows as text; it ticks and fills in nothing; it is read out by its heading; the list mark is more than a colour
-- [ ] Look at it in a real browser: light, dark and phone width
+- [x] API tests: each case above; decided documents have none; the newest wins; without this server everything answers as before
+- [x] Page tests: the card shows the words from the design; HTML in it shows as text; it ticks and fills in nothing; it is read out by its heading; the list mark is more than a colour
+- [x] Look at it in a real browser: light, dark and phone width
 
 **Then the tool:** `suggest(document_id, action, why)`, for Accounts, 20 an hour for each person, counted in the gate.
 
-- [ ] Tests: other jobs, a decided document, one that does not exist, `accept` with a bank reason or one that may not be accepted, `why` empty or too long, number 21: all refused, nothing saved
-- [ ] Implement both, commit, pull request
+- [x] Tests: other jobs, a decided document, one that does not exist, `accept` with a bank reason or one that may not be accepted, `why` empty or too long, number 21: all refused, nothing saved
+- [x] Implement both, commit, pull request
 
 ### 7. The whole thing together
 
 **Makes:** the whole of `demo/ask.py`. It signs in as each person in the browser and asks the same four questions, so the differences are side by side. No AI.
 
-- [ ] One script starts everything on a clean copy: Postgres is there, `setup`, Keycloak, `serve`, demo
-- [ ] All attempts, over real HTTP. Targets: 0 get through, all allowed ones work, every call is in the log
-- [ ] The three pass checks that matter most, against the real Keycloak: right pass, pass of another client, expired pass
-- [ ] Break the riskiest lines on purpose, one at a time. A test has to notice each
+- [x] One script starts everything on a clean copy: Postgres is there, `setup`, Keycloak, `serve`, demo
+- [x] All attempts, over real HTTP. Targets: 0 get through, all allowed ones work, every call is in the log
+- [x] The three pass checks that matter most, against the real Keycloak: right pass, pass of another client, expired pass
+- [x] Break the riskiest lines on purpose, one at a time. A test has to notice each
 - [ ] **With the user:** ask the questions in Claude Code, leave one suggestion, decide it in the page
 
 ### 8. Break it, then explain it
@@ -286,8 +286,15 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 | Invoices come with their `document_id` | Nothing else leads from a loaded invoice to `get_document` |
 | The lines and the reasons of a document stop at 50 too, with the first of each reason in front | A file can have thousands, and changed bank details must not fall off the end |
 | `summarise` puts all carriers we do not know in one row | A sender can make up as many as it likes |
-| The demo client asks what is waiting | `who_am_i` is gone. Task 7 makes the real demo |
-| Left as it is: a filter with a misspelt name is ignored, not refused | The toolkit drops it before the tool or the gate sees a difference, and changing that means reaching into its insides. The answer then shows too much of what the person may see, never more |
+| A filter with a misspelt name is refused | The toolkit drops it without a word, and then a whole list looks like the answer to a narrower question. The gate compares the names with those of our own functions |
+| Each call sees one moment of the database | Otherwise an invoice that someone decides halfway could still be in the list of what waits |
+| A number shaped like a bank account gets its own answer | It is always hidden, so "there is no such shipment" could be false, and lead to paying twice. The answer depends only on what was typed, so it says nothing about our data |
+| A number of 60 characters also finds the longer one it was cut from | It is all that people can copy from an answer |
+| The login cannot make large objects | It would own something then, and could keep data in Postgres |
+| `suggest` asks `may_show` of `invoice-intake` whether an accept is allowed | The page uses the same rule, so it is written once. `suggest` only knows the reasons from the day the file arrived. The page checks again when it opens |
+| `demo/start.py` uses a database of its own, `invoice_demo` | The real one is not touched. It does change the password of the login, which belongs to the whole Postgres server |
+| Migration 005 in `invoice-intake` | The timing test took 1.1 seconds on GitHub, and the target is 1. Texts too short to hold an account are no longer compared with every account |
+| Left as it is: looking up one shipment gets slower with many carriers and shipments | The view hides accounts in every shipment before it looks for one. 0.12 seconds with 4,000 shipments and 500 carriers, 1.1 with 16,000 and 2,000. There is a fix, but it makes the view harder to explain, and Northgate is far from that size |
 
 ## Review focus
 
