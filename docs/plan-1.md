@@ -108,13 +108,13 @@ Easy to get wrong in the Keycloak file:
 - People must not be able to edit their own `carriers`: it is declared, and only an admin may change it. `unmanagedAttributePolicy` stays off.
 - Each person has an email and a full name, or the first sign-in stops at a form. The audience goes into access passes only.
 
-- [ ] Tests for `person_from`: no job, two jobs, an unknown job, a manager without carriers, carriers that are not a list of texts: all `None`
-- [ ] Tests for the pass, signed with a key made in the test: expired, another key, `alg` none, HS256 signed with the public key, another audience, another issuer, no scope, no `sub`, an ID token: all refused. A good one gives the right `Person`
-- [ ] Test: `iss`, `sub` and the jobs as a list, number or nothing: 401, not a crash
-- [ ] Test: with Keycloak off and no keys fetched yet, a pass gives 401, not a crash
-- [ ] Test over HTTP: no pass gives 401 with the address of the sign-in information. With a good pass, a strange `Host` gives 421 and a strange `Origin` 403. Without a good pass this test proves nothing, because the pass is checked first
-- [ ] Implement with one tool, `who_am_i`, which goes again in task 5
-- [ ] Try it with the real Keycloak and `demo/ask.py`, as all three people. The pass has a `sub`, and a sign-in without PKCE fails
+- [x] Tests for `person_from`: no job, two jobs, an unknown job, a manager without carriers, carriers that are not a list of texts: all `None`
+- [x] Tests for the pass, signed with a key made in the test: expired, another key, `alg` none, HS256 signed with the public key, another audience, another issuer, no scope, no `sub`, an ID token: all refused. A good one gives the right `Person`
+- [x] Test: `iss`, `sub` and the jobs as a list, number or nothing: 401, not a crash
+- [x] Test: with Keycloak off and no keys fetched yet, a pass gives 401, not a crash
+- [x] Test over HTTP: no pass gives 401 with the address of the sign-in information. With a good pass, a strange `Host` gives 421 and a strange `Origin` 403. Without a good pass this test proves nothing, because the pass is checked first
+- [x] Implement with one tool, `who_am_i`, which goes again in task 5
+- [x] Try it with the real Keycloak and `demo/ask.py`, as all three people. The pass has a `sub`, and a sign-in without PKCE fails
 - [ ] **With the user:** connect Claude Code, sign in as each person, wait 6 minutes and ask again, so the renewal is tried too
 
 **Stop here if Claude Code cannot sign in.** Note exactly what happened, and ask the user before using personal keys.
