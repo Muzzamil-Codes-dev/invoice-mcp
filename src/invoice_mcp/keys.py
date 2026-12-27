@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from typing import Any
 
 import httpx2
 import jwt
@@ -62,11 +63,7 @@ class Keys:
         try:
             async with asyncio.timeout(self._limit):
                 answer = await self._download()
-            self._keys = {
-                key["kid"]: jwt.PyJWK(key)
-                for key in json.loads(answer)["keys"]
-                if key.get("alg") == "RS256" and key.get("use") == "sig"
-            }
+            self._keys = _signing_keys(json.loads(answer)["keys"])
             self._fetched_at = now
         except Exception as error:
             log.warning("The keys could not be fetched: %s", type(error).__name__)
@@ -74,8 +71,9 @@ class Keys:
     async def _download(self) -> bytes:
         answer = b""
         headers = {"Accept-Encoding": "identity"}  # a packed answer could unpack to any size
+        # No time limit here, because `limit` counts. No proxy either: the keys come from Keycloak.
         async with (
-            httpx2.AsyncClient(timeout=None) as http,  # `limit` counts instead
+            httpx2.AsyncClient(timeout=None, trust_env=False) as http,
             http.stream("GET", self._url, headers=headers) as response,
         ):
             response.raise_for_status()
@@ -84,3 +82,14 @@ class Keys:
                 if len(answer) > LONGEST_ANSWER:
                     raise ValueError("the answer is too long")
         return answer
+
+
+def _signing_keys(published: list[dict[str, Any]]) -> dict[str, jwt.PyJWK]:
+    keys = {}
+    for key in published:
+        if key.get("alg") == "RS256" and key.get("use") == "sig":
+            try:
+                keys[key["kid"]] = jwt.PyJWK(key)
+            except (KeyError, jwt.PyJWTError) as error:  # the other keys may still be good
+                log.warning("A published key could not be read: %s", type(error).__name__)
+    return keys

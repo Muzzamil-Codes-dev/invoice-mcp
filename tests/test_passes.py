@@ -88,11 +88,14 @@ def test_no_pass_is_good_while_the_keys_cannot_be_fetched() -> None:
 def test_the_reason_is_in_the_output_but_the_pass_is_not(
     keys_url: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for token in (signed(sub=["planted"]), signed(kid="planted")):
+    # Pydantic refuses half a second, and its message quotes the value.
+    half = signed(exp=int(time.time()) + 300.5, sub="planted")
+    for token in (signed(sub=["planted"]), signed(kid="planted"), half):
         caplog.clear()
         assert check(keys_url, token) is None
         assert "refused" in caplog.text
         assert "planted" not in caplog.text and token not in caplog.text
+        assert "input_value" not in caplog.text
 
 
 def test_a_pass_without_the_name_of_its_key_is_refused(keys_url: str) -> None:

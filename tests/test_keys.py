@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import time
 from typing import Any
 
@@ -131,6 +132,31 @@ async def test_only_keys_for_signing_with_rs256_count(
     keys = keys_from(key_server)
     assert await keys.find("test") is not None
     assert await keys.find("wrong") is None
+
+
+@pytest.mark.parametrize("missing", ["n", "kid"])
+async def test_a_broken_key_does_not_take_the_good_ones_with_it(
+    key_server: KeyServer, missing: str
+) -> None:
+    broken = published(OTHER_KEY, kid="broken")
+    del broken[missing]
+    key_server.publish(broken, published())
+    assert await keys_from(key_server).find("test") is not None
+
+
+async def test_the_keys_are_asked_for_directly(
+    key_server: KeyServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever runs a proxy must not be able to hand us other keys."""
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    assert await keys_from(key_server).find("test") is not None
+
+
+def test_the_times_are_the_ones_the_plan_promises() -> None:
+    times = {name: value.default for name, value in inspect.signature(Keys).parameters.items()}
+    del times["url"]
+    assert times == {"pause": 30, "limit": 5, "refresh": 120, "keep": 300}
 
 
 @pytest.mark.parametrize("answer", [b"", b"<p>", b"[]", b"{}", b'{"keys": 7}', b'{"keys": [7]}'])
