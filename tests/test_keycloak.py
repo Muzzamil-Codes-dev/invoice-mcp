@@ -22,11 +22,13 @@ import httpx2
 import jwt
 import pytest
 import uvicorn
+from invoice_intake.store import Connection
 
 from demo.ask import ask, browser_sign_in
+from demo.start import fill
 from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, Pass, PassChecker
 from invoice_mcp.server import create_app
-from invoice_mcp.tools import NO_PRICES, ON_ARRIVAL, ONLY_YOURS
+from invoice_mcp.tools import NO_SHIPMENT
 
 pytestmark = pytest.mark.keycloak
 
@@ -87,9 +89,11 @@ def check(token: str) -> Pass | None:
     return asyncio.run(PassChecker(ISSUER, f"{OPENID}/certs").verify_token(token))
 
 
-@pytest.fixture(scope="module")
-def running_server() -> Iterator[None]:
-    server = uvicorn.Server(uvicorn.Config(create_app(), HOST, PORT, log_level="warning"))
+@pytest.fixture
+def running_server(owner: Connection, login_url: str) -> Iterator[None]:
+    fill(owner)
+    app = create_app(database_url=login_url)
+    server = uvicorn.Server(uvicorn.Config(app, HOST, PORT, log_level="warning"))
     thread = threading.Thread(target=server.run)
     thread.start()
     while not server.started and thread.is_alive():
@@ -113,9 +117,28 @@ def test_the_demo_client_as_all_three_people(running_server: None) -> None:
             await asyncio.to_thread(sign_in)
 
         answers.append(asyncio.run(ask(browser_sign_in(open_url))))
-    # Whatever is in the database, these show the job that the server read from each pass.
-    notes = [answer["notes"] for answer in answers]
-    assert notes == [[NO_PRICES, ON_ARRIVAL], [ONLY_YOURS, ON_ARRIVAL], [ON_ARRIVAL]]
+    everyone = "harbour-line, nordwind-spedition, one we do not know, prairie-haul"
+    charged = "Line 1 charges 387.15 GBP, but the agreed price is 350.15 GBP."
+    assert answers == [
+        [
+            f"14 invoices, from {everyone}.",
+            "A line does not charge the price we agreed.",
+            "Billed. Agreed price: not shown.",
+            "Billed. Agreed price: not shown.",
+        ],
+        [
+            "5 invoices, from harbour-line.",
+            charged,
+            "Billed. Agreed price: 1786.38 GBP.",
+            NO_SHIPMENT,
+        ],
+        [
+            f"14 invoices, from {everyone}.",
+            charged,
+            "Billed. Agreed price: 1786.38 GBP.",
+            "Billed. Agreed price: 1178.74 USD.",
+        ],
+    ]
 
 
 def test_what_a_pass_for_claude_code_says() -> None:

@@ -33,7 +33,7 @@ def main(arguments: list[str] | None = None) -> int:
         problem = _problem(error, command)
     except ValueError as error:
         problem = str(error)
-    print(_printable(problem), file=sys.stderr)
+    print(printable(problem), file=sys.stderr)
     return 1
 
 
@@ -89,10 +89,10 @@ def _cell(value: Any) -> str:
         return ""
     if isinstance(value, list):
         return ", ".join(str(item) for item in value)
-    return _printable(str(value))
+    return printable(str(value))
 
 
-def _printable(text: str) -> str:
+def printable(text: str) -> str:
     """A name could hold codes that control the terminal."""
     return "".join(letter if letter.isprintable() else "?" for letter in text)
 
