@@ -68,8 +68,9 @@ def _known_reason(code: str) -> str:
 
 
 def _says_something(text: str) -> str:
-    """The invoice page does not show a suggestion whose reason nobody can see."""
-    if not is_visible(text):
+    """The invoice page does not show a suggestion whose reason nobody can see. The two
+    characters turn the text after them around, so a person would read something else."""
+    if not is_visible(text) or "\u202d" in text or "\u202e" in text:
         raise ValueError
     return text
 

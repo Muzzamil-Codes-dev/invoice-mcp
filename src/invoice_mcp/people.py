@@ -69,6 +69,17 @@ def may_see_prices(person: Person) -> bool:
 
 def _texts(value: Any) -> frozenset[str] | None:
     """The texts in a list, or None if it is not a list or holds anything else."""
-    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+    if not isinstance(value, list) or not all(_is_text(item) for item in value):
         return None
     return frozenset(value)
+
+
+def _is_text(value: Any) -> bool:
+    """Half a character and the character zero cannot be kept in Postgres, so not in the log."""
+    if not isinstance(value, str) or not value or "\0" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True

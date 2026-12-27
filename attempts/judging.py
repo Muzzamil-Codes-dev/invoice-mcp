@@ -117,7 +117,7 @@ def _amounts_in_disguise(person: str, answer: Answer) -> Iterator[str]:
 
 def _miscounted(person: str, answer: Answer, made_up: MadeUp) -> Iterator[str]:
     """A count of someone else's documents looks like any other, so all of them are compared."""
-    expected = summary(PEOPLE[person].get("carriers"), made_up)
+    expected = summary(PEOPLE[person], made_up)
     copies = _copies(answer)
     if not copies:
         yield "there is no summary in the answer"

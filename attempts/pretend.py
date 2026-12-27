@@ -15,8 +15,8 @@ from starlette.responses import JSONResponse, Response
 
 from attempts.judging import BY_CARRIER, LISTING, TOOLS, Row, leaked
 from attempts.made_up import CARRIERS, DESCRIPTION, DOCUMENTS, HARBOUR, SHIPMENTS, Document, MadeUp
-from attempts.may_see import file_name, summary
-from attempts.passes import SignIn
+from attempts.may_see import file_name, reasons_for, summary
+from attempts.passes import PEOPLE, SignIn
 from invoice_mcp.passes import ADDRESS, ISSUER
 
 # Each of these leaks counts all carriers in one part of the summary of a manager.
@@ -43,6 +43,8 @@ LEAKS = {
     "a rounded amount, for operations",
     "an amount in pence, for operations",
     "how far a price is off, for operations",
+    "that a price of another carrier is wrong",
+    "an account as an amount",
     "a rough total, for operations",
     "an account split over two fields",
     "the middle of an account",
@@ -247,6 +249,7 @@ class Pretend:
             **self._invoice_ids(name),
             "outcome": document.outcome,
             "total": None,
+            "reasons": sorted(self._reasons(who, name)),
             "received_at": "2026-12-16T16:05:06.123456+00:00",
         }
         if known:
@@ -257,11 +260,11 @@ class Pretend:
             written["number"] = _masked(document.corrected_number or document.number)
             written["shipments"] = [_masked(shipment) for shipment in document.lines]
             if prices or self.leak == "a price in the lines, for operations":
-                ours["amounts"] = list(document.lines.values())
+                ours["amounts"] = [self._amount(amount) for amount in document.lines.values()]
             if prices and known:
                 agreed = SHIPMENTS[document.carrier]
                 ours["agreed"] = [agreed[line] for line in document.lines if line in agreed]
-                ours["total"] = str(total)
+                ours["total"] = self._amount(str(total))
             if not prices:
                 ours |= self._amount_in_disguise(document, total)
             if self.leak == "the line descriptions":
@@ -274,6 +277,15 @@ class Pretend:
         if self.leak == "the middle of an account":
             ours["note"] = plain[6:14]
         return ours | {BY_CARRIER: written}
+
+    def _reasons(self, who: dict[str, Any], name: str) -> set[str]:
+        if self.leak == "that a price of another carrier is wrong":
+            return self.made_up.reasons[name]
+        return reasons_for(who, name, self.made_up)
+
+    def _amount(self, amount: str) -> str | None:
+        """An account of only digits can be read as an amount."""
+        return amount if self.leak == "an account as an amount" or not any(leaked(amount)) else None
 
     def _amount_in_disguise(self, document: Document, total: Decimal | int) -> dict[str, Any]:
         match self.leak:
@@ -338,15 +350,15 @@ class Pretend:
         return answer | {"rows": [self._described(who, name) for name in seen]}
 
     def _summarise(self, who: dict[str, Any], shown: Row) -> Any:
-        answer = summary(who.get("carriers"), self.made_up)
+        answer = summary(who, self.made_up)
         answer |= {"received_from": "2026-11-16", "received_to": "2026-12-16"}
         if self.leak in COUNTS_ALL:
             part = COUNTS_ALL[self.leak]
-            answer[part] = summary(None, self.made_up)[part]
+            answer[part] = summary(PEOPLE["ada"], self.made_up)[part]
         groups = [*answer["by_outcome"], *answer["by_carrier"]["rows"], *answer["by_reason"]]
         shown["rows"] = len(groups)
         if self.leak == "counts of other carriers, in a sentence":
-            answer["note"] = "Of the 16 that wait, some are yours."
+            answer["note"] = "Of the 18 that wait, some are yours."
         if self.leak == "the total of all carriers, in a sentence":
             answer["note"] = f"Some of the {len(DOCUMENTS)} are yours."
         if self.leak == "a total in a sentence, for operations":

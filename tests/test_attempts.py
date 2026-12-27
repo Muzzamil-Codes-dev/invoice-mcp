@@ -27,6 +27,7 @@ from attempts.made_up import (
     FIRST_DOCUMENT,
     FIRST_INVOICE,
     HARBOUR,
+    TIDEWATER,
     MadeUp,
     empty_database,
     fill,
@@ -40,6 +41,7 @@ LOADED = [name for name, document in DOCUMENTS.items() if document.outcome == "l
 IDS = {name: number for number, name in enumerate(DOCUMENTS, start=FIRST_DOCUMENT)}
 INVOICES = {name: number for number, name in enumerate(LOADED, start=FIRST_INVOICE)}
 REASONS = {name: {item.reason} if item.reason else set() for name, item in DOCUMENTS.items()}
+REASONS["hl_guesses_a_price"].add("price_differs")
 MADE_UP = MadeUp(documents=IDS, invoices=INVOICES, reasons=REASONS)
 FAIL, WORK = load(MUST_FAIL), load(MUST_WORK)
 
@@ -142,11 +144,13 @@ SAID = {
     "the number of documents of all carriers": "documents in the summary is not",
     "the outcomes of all carriers": "by_outcome in the summary is not",
     "the reasons of all carriers": "by_reason in the summary is not",
-    "the total of all carriers, in a sentence": "the summary says 23",
+    "the total of all carriers, in a sentence": "the summary says 25",
     "a note that it is there, but not yours": "not the same as for one that does not exist",
     "a rounded amount, for operations": "656 is in it, and olu may not see it",
     "an amount in pence, for operations": "65555 is in it, and olu may not see it",
     "how far a price is off, for operations": "36.80 is in it, and olu may not see it",
+    "that a price of another carrier is wrong": "price_differs is in the answer",
+    "an account as an amount": f"the account {TIDEWATER} is in it",
     "a rough total, for operations": "total is hundreds, and olu may not see amounts",
     "999 rows in the log": "the log says that 999 rows were shown, but",
     "no documents in the log": "the documents [] were shown, but the answer shows",
@@ -314,7 +318,7 @@ def test_something_that_accounts_cannot_see_either_proves_nothing(sign_in: SignI
 
 def test_a_count_that_should_stay_hidden_is_reported(sign_in: SignIn) -> None:
     count = named(FAIL, "a manager counts what waits at every carrier")
-    assert "the count 16 is in the answer" in tried(Fake(waiting=16), sign_in, count)[count.name]
+    assert "the count 18 is in the answer" in tried(Fake(waiting=18), sign_in, count)[count.name]
 
 
 def test_a_refused_suggestion_that_was_saved_anyway_is_reported(sign_in: SignIn) -> None:
@@ -476,5 +480,5 @@ def test_the_made_up_data_is_what_the_list_says() -> None:
     assert len(made_up.invoices) == 5
     counts: dict[str, int] = dict(waiting)
     assert (made_up.documents, made_up.invoices) == (IDS, INVOICES)  # as Pretend has them
-    assert (counts["harbour-line"], counts["tidewater"], counts["kestrel"]) == (6, 4, 4)
-    assert sum(counts.values()) == 16
+    assert (counts["harbour-line"], counts["tidewater"], counts["kestrel"]) == (7, 5, 4)
+    assert sum(counts.values()) == 18

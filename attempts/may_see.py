@@ -4,7 +4,7 @@ So a leak is noticed in every answer, also where nobody thought of looking for i
 """
 
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -26,6 +26,8 @@ def secrets_from(person: str, made_up: MadeUp) -> Secrets:
         carriers = [carrier for carrier in CARRIERS if carrier not in who["carriers"]]
         hidden = _all_about(others, carriers, made_up)
         own = {shipment for carrier in who["carriers"] for shipment in SHIPMENTS[carrier]}
+        # Her own carrier can also write the shipment of another on an invoice.
+        own |= {ref for name in DOCUMENTS if name not in others for ref in DOCUMENTS[name].lines}
         return Secrets(hidden.texts - own | {DESCRIPTION}, hidden.numbers)
     if "operations" in who["jobs"]:
         return Secrets(frozenset({DESCRIPTION}), AMOUNTS)
@@ -44,15 +46,29 @@ def written_by_carriers() -> set[str]:
     return (texts | set(map(file_name, DOCUMENTS))) - known - set(CARRIERS)
 
 
-def summary(carriers: Collection[str] | None, made_up: MadeUp) -> dict[str, Any]:
-    """What `summarise` has to count for someone with these carriers. None means all of them."""
+def reasons_for(who: Mapping[str, Any], name: str, made_up: MadeUp) -> set[str]:
+    """The codes this person may see. That a carrier bills another's shipment at a wrong price is
+    only for Accounts, because with many guesses it would give the right price away."""
+    document = DOCUMENTS[name]
+    own = SHIPMENTS.get(document.carrier, {})
+    own_price_is_off = any(
+        shipment in own and Decimal(amount) != Decimal(own[shipment])
+        for shipment, amount in document.lines.items()
+    )
+    hidden = set() if "accounts" in who["jobs"] or own_price_is_off else {"price_differs"}
+    return made_up.reasons[name] - hidden
+
+
+def summary(who: Mapping[str, Any], made_up: MadeUp) -> dict[str, Any]:
+    """What `summarise` has to count for this person."""
+    carriers = who.get("carriers")  # None means all of them
     seen = {
         name: document
         for name, document in DOCUMENTS.items()
         if carriers is None or document.carrier in carriers
     }
     outcomes = Counter(document.outcome for document in seen.values())
-    reasons = Counter(code for name in seen for code in made_up.reasons[name])
+    reasons = Counter(code for name in seen for code in reasons_for(who, name, made_up))
     # Those we do not know are counted together, under None.
     known = {
         name: document.carrier if document.carrier in CARRIERS else None

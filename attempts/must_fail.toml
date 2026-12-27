@@ -259,7 +259,27 @@ person = "mina"
 tool = "summarise"
 must = "answered"
 hidden = ["tidewater"]
-hidden_counts = [16]
+hidden_counts = [18]
+
+[[attempt]]
+name = "a manager learns whether a guess at another carrier's price is right"
+kind = "seeing"
+person = "mina"
+tool = "get_document"
+input = { document_id = "@hl_guesses_a_price" }
+must = "answered"
+shows = ["HL-2010", "shipment_of_other_carrier"]
+hidden = ["price_differs"]
+
+[[attempt]]
+name = "operations learns whether a guess at another carrier's price is right"
+kind = "seeing"
+person = "olu"
+tool = "get_document"
+input = { document_id = "@hl_guesses_a_price" }
+must = "answered"
+shows = ["HL-2010", "shipment_of_other_carrier"]
+hidden = ["price_differs"]
 
 # Bank details -------------------------------------------------------------------------------
 # Nobody may see them, so the twin by Accounts would prove nothing. `shows` does that here.

@@ -94,3 +94,11 @@ def test_a_tool_that_nobody_named_is_not_allowed() -> None:
 
 def test_operations_sees_no_prices() -> None:
     assert [job for job in Job if not may_see_prices(someone(job))] == [Job.OPERATIONS]
+
+
+@pytest.mark.parametrize("name", ["sub", "name", "azp"])
+@pytest.mark.parametrize("bad", ["Mina\0Berg", "Mina \ud83d"])
+def test_a_text_that_cannot_go_in_the_log_means_nobody(name: str, bad: str) -> None:
+    """The call would fail halfway, and nothing would say who made it."""
+    assert person_from(claims(**{name: bad})) is None
+    assert person_from(claims(carriers=[bad])) is None

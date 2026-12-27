@@ -573,7 +573,8 @@ def test_a_shipment_that_is_not_there_or_not_hers(ask: Ask, owner: Connection) -
 
 
 def test_counts(ask: Ask, owner: Connection) -> None:
-    prices = (reason("price_differs"), reason("price_differs"))
+    price = "Line 1 charges 450.00 GBP, but the agreed price is 431.20 GBP."
+    prices = (reason("price_differs", price), reason("price_differs", price))
     arrive(owner, reasons=(*prices, reason("bank_changed")))
     arrive(owner, number="HL-2", reasons=prices)
     arrive(owner, number="HL-3", outcome="loaded")
@@ -722,7 +723,22 @@ def test_other_jobs_cannot_suggest(ask: Ask, owner: Connection, who: dict[str, A
     assert (asked.refused, asked.log["why"], suggestions(owner)) == (True, "job", [])
 
 
-@pytest.mark.parametrize("why", ["", " ", "\u200b\u2060", "\n\t", "w" * 301, "a\0b", None, 7])
+@pytest.mark.parametrize(
+    "why",
+    [
+        "",
+        " ",
+        "\u200b\u2060",
+        "\u3164",
+        "\u2800",
+        "Fine \u202etcejer",
+        "\n\t",
+        "w" * 301,
+        "a\0b",
+        None,
+        7,
+    ],
+)
 def test_a_reason_that_says_nothing_or_too_much_is_refused(
     ask: Ask, owner: Connection, why: Any
 ) -> None:

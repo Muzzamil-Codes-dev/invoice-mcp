@@ -89,8 +89,11 @@ TO invoice_assistant;
 GRANT EXECUTE ON FUNCTION
     assistant.may_see,
     assistant.may_see_prices,
+    assistant.may_see_everything,
     assistant.price,
+    assistant.carrier_price,
     assistant.plain,
+    assistant.holds_known_account,
     assistant.holds_account,
     assistant.is_account,
     assistant.masked,

@@ -22,8 +22,11 @@ VIEWS = {
 HELPERS = {
     "may_see",
     "may_see_prices",
+    "may_see_everything",
     "price",
+    "carrier_price",
     "plain",
+    "holds_known_account",
     "holds_account",
     "is_account",
     "masked",
