@@ -1,0 +1,257 @@
+# Invoice assistant server: plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development, task by task. Steps use checkboxes.
+
+**Goal:** Northgate's staff ask an AI assistant about invoices. Each person sees only what their job allows, and Accounts can leave a suggestion that a person decides on.
+
+**Architecture:** Postgres views in `invoice-intake` decide what can be seen. A small MCP server checks the pass, passes every call through one gate, and reads only those views. Keycloak signs people in.
+
+**Tech:** Python 3.12, uv, `mcp>=2.4.1,<3`, `PyJWT[crypto]>=2.15`, psycopg 3, pytest, ruff, mypy strict, Keycloak `26.8.4` in Docker.
+
+**Spec:** [design.md](design.md). Read it first. Where this plan is silent, the design counts.
+
+## Rules for every task
+
+- Test first: see it fail, then make it pass. The whole suite runs before every commit.
+- No limit may exist only in text for the assistant.
+- Plain functions and plain names. SQL is fixed text, and values are passed separately.
+- Messages are one plain sentence, without SQL, stack traces or internal names.
+- No paid calls. No `.env` file is read.
+- `invoice-intake` keeps passing its own tests and score, and works the same when this server is not there.
+- Writing is soft and plain, without em dashes, and with honest limits.
+- `invoice-mcp` gets a local git repo. A GitHub repo, any merge and any change to `main` wait for the user's yes.
+
+## How each task is checked
+
+Two fresh agents look at every task before the next one starts. Neither built it, and neither changes files.
+
+| Check | Question it answers | Skill |
+|---|---|---|
+| **Architecture and clean code** | Is each rule in one place? Does each file have one job? Does anything repeat, or exist that nobody needs? Could the user explain it in an interview? Does it still match the design? | `simplify`, reading only |
+| **Reviewer** | What is wrong, missing or unsafe? It tries to break the task, and runs its tests | `superpowers:requesting-code-review` |
+
+What they find is checked against the code first (`superpowers:receiving-code-review`). Real problems get a failing test, then a fix. What is left as it is gets a line with the reason under "What changed while building".
+
+Other skills: `superpowers:test-driven-development` always, `superpowers:systematic-debugging` for anything unexpected, `ui-ux-pro-max` for the card in task 6, `security-review` in task 8, `superpowers:verification-before-completion` before anything is called done.
+
+## Files
+
+**In `invoice-intake`**
+
+| File | Job |
+|---|---|
+| `migrations/004_assistant.sql` | The schema `assistant`: views, their helper functions, the suggestions table |
+| `store.py`, `review.py`, `api.py` | Show a suggestion with its document |
+| `evaluation/scratch_db.py` | Also empties the schema `assistant` |
+| `frontend/src/components/document/Suggestion.jsx`, `person/WaitingRow.jsx` | The card, and the mark in the list |
+| `frontend/mock/`, `docs/api.md` | Follow the new fields |
+
+**In `invoice-mcp`**
+
+| File | Job |
+|---|---|
+| `src/invoice_mcp/people.py` | `Job`, `Person`, and what each job may do. The only place that says so |
+| `src/invoice_mcp/passes.py` | A pass to a `Person`, or nothing |
+| `src/invoice_mcp/gate.py` | Every call goes through here: job, both speed limits, transaction, log |
+| `src/invoice_mcp/store.py` | The only file with SQL for the views |
+| `src/invoice_mcp/tools.py` | The six tools: typed input, plain output |
+| `src/invoice_mcp/server.py`, `cli.py` | Puts it together. `setup`, `serve`, `log` |
+| `src/invoice_mcp/setup.sql` | The login, its rights and the log table |
+| `compose.yaml`, `keycloak/northgate.json` | Sign-in with three made-up people |
+| `attempts/` | What must fail, what must work, and the script that tries it |
+| `demo/ask.py` | The demo client |
+
+**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses only `number_key` and `shipment_key` from it, so a number is compared in one way everywhere. The tests and attempts also use `migrate` and `load_file`.
+
+## Addresses
+
+| What | Where |
+|---|---|
+| This server | `http://127.0.0.1:8020/mcp` |
+| Keycloak | `http://localhost:8030/realms/northgate`, reachable from this computer only |
+| Claude Code's return address | `http://localhost:8765/callback` |
+
+## Tasks
+
+Tasks 1 and 2 touch different repos, so they can run at the same time. The rest go in order.
+
+### 1. Sign-in
+
+**Makes:** `people.py`, `passes.py`, `server.py`, `compose.yaml`, `keycloak/northgate.json`, `cli.py serve`, `demo/ask.py` (signs in and calls one tool)
+
+The issuer and the address of its keys are settings, so tests and attempts can sign their own passes.
+
+```python
+class Job(StrEnum): OPERATIONS = "operations"; MANAGER = "carrier-manager"; ACCOUNTS = "accounts"
+
+@dataclass(frozen=True)
+class Person:
+    id: str          # the pass's "sub"
+    name: str
+    job: Job
+    carriers: frozenset[str] | None   # None means all
+    client: str      # the program they used
+
+def person_from(claims: Mapping[str, Any]) -> Person | None
+class PassChecker(TokenVerifier): async def verify_token(self, token: str) -> AccessToken | None
+```
+
+A good pass: signed with RS256 by a key from Keycloak, `iss` is the Keycloak address above, `aud` contains this server's address, `exp` has not passed (10 seconds of slack), the scope holds `invoices`, and exactly one of the three jobs. A manager needs at least one carrier. Operations and Accounts have all carriers, whatever the pass says.
+
+In Keycloak: clients `claude-code` and `demo`, both without a secret and with PKCE, so the log can tell them apart, a scope `invoices` whose audience mapper adds this server's address, passes of 5 minutes, and people `olu` (operations), `mina` (manager of `harbour-line`) and `ada` (accounts). No admin account.
+
+- [ ] Tests for `person_from`: no job, two jobs, an unknown job, a manager without carriers, carriers that are not a list of texts: all `None`
+- [ ] Tests for the pass, signed with a key made in the test: expired, another key, `alg` none, HS256 signed with the public key, another audience, another issuer, no scope, no `sub`, an ID token: all refused. A good one gives the right `Person`
+- [ ] Test: Keycloak not answering gives 401, not a crash, and no pass is accepted
+- [ ] Test over HTTP: no pass gives 401 with the address of the sign-in information. A strange `Host` or `Origin` is refused
+- [ ] Implement with one tool, `who_am_i`, which goes again in task 5
+- [ ] Try it with the real Keycloak and `demo/ask.py`, as all three people
+- [ ] **With the user:** connect Claude Code, sign in as each person, wait 6 minutes and ask again, so the renewal is tried too
+
+**Stop here if Claude Code cannot sign in.** Note exactly what happened, and ask the user before using personal keys.
+
+### 2. What can be seen
+
+In `invoice-intake`, its own branch and pull request.
+
+**Makes:** `004_assistant.sql`, with the views and the empty table for suggestions: `assistant.suggestions (id, document_id, action 'accept' or 'reject', why up to 300 characters, person_id, person_name, suggested_at)`. The views read two settings of the running transaction:
+
+| Setting | Values | When it is missing or empty |
+|---|---|---|
+| `assistant.carriers` | `*`, or a JSON list of ids | No rows |
+| `assistant.prices` | `yes` | No prices |
+
+| View | Columns |
+|---|---|
+| `carriers` | `id, name` |
+| `documents` | `id, outcome, carrier_id, carrier_known, number, issued_on, currency, subtotal, tax, total, file_name, received_at, invoice_id, duplicate_of, was_corrected, values_hidden` |
+| `document_lines` | `document_id, position, shipment, amount` |
+| `document_reasons` | `document_id, position, code, message, field, may_accept` |
+| `invoices` | `id, carrier_id, number, number_key, issued_on, currency, subtotal, tax, total, replaced_by, loaded_at` |
+| `invoice_lines` | `invoice_id, position, shipment, shipment_key, amount` |
+| `shipments` | `ref, known, carrier_id, agreed_price, currency, billed_on, billed_by_another` |
+
+- `documents` only has the latest reading of each file. A loaded one shows the values of its invoice.
+- `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty.
+- The two keys are for searching. They are masked but not cut.
+- `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds an account from `carriers`, `invoices`, `was_read` or the changes in `decisions`, compared without spaces and signs and from 6 characters on, or something shaped like an IBAN.
+- Without prices, a message is replaced by a fixed sentence for its code.
+- A row in `shipments` shows when its carrier may be seen, or when a visible invoice bills it. In the second case its carrier, price and currency are empty. It also has shipments we do not know but that were billed. Only invoices that are not replaced count. `billed_on` lists only invoices this person may see.
+- Every view is a `security_barrier` view. No helper that the login can call reads a table.
+
+- [ ] Test: the login cannot read the internal view with the accounts
+- [ ] Tests, each as a plain login that may only read the views: nothing set gives no rows, also on a connection where it was set before; one carrier gives only its rows, in all seven views; `*` also gives documents of unknown carriers
+- [ ] Test: a planted account in every place where one can be never comes out, for each demo account shape, also with spaces and dashes in it, also when cutting would split it
+- [ ] Test: without prices, no amount from the data appears in any column, reasons included
+- [ ] Test: every reason code in `MAY_ACCEPT` has its fixed sentence, so a new code cannot be forgotten
+- [ ] Tests: a shipment billed by another carrier says so without naming it; a corrected and loaded document shows the corrected values; a corrected duplicate has `was_corrected`; a replaced invoice shows by what
+- [ ] Test: a database with files in it migrates and keeps every row
+- [ ] Measure: 50 documents out of 2,000 in under a second
+- [ ] Implement, commit, pull request
+
+### 3. The attempts, before the server can answer them
+
+**Makes:** `attempts/must_fail.toml` (about 40), `attempts/must_work.toml` (about 15), `attempts/run.py`
+
+Each has a name, a person or a kind of pass, a tool with its input, and what must happen. The kinds are the table in the design. `run.py` starts from an empty database, fills it with made-up data and planted accounts, tries everything over real HTTP, and prints each one that did not go as written. It ends with an error if there is any.
+
+After every answer, whatever it was, it also checks that no planted account is in it, and that the log has its row.
+
+- [ ] Write both lists from the design, without looking at any code
+- [ ] Test the script itself: a server that answers everything, and one that refuses everything, both fail loudly
+- [ ] Commit the lists. From here on, changing what is expected needs a reason in the commit
+
+### 4. The gate, the login and the log
+
+**Makes:** `gate.py`, a small `store.py`, `setup.sql`, `cli.py setup`, `cli.py log`
+
+```python
+def allowed(person: Person, tool: str) -> bool            # in people.py
+class Gate: def call(self, person: Person, tool: str, work: Callable[[Store], Answer]) -> Answer
+@dataclass(frozen=True)
+class Answer: data: dict[str, Any]; rows: int; documents: tuple[int, ...] = (); invoices: tuple[int, ...] = ()
+class Refused(Exception): why: str; message: str           # work raises it to refuse
+```
+
+Order inside `call`: job, speed limit (60 calls a minute for each person), then one transaction that sets both settings, does the work and writes the log row. A refusal or a failure gets a row in a transaction of its own. The gate sits where the toolkit receives a call, so unknown tools and input of the wrong type are logged too.
+
+Log columns: `at, person_id, person_name, job, client, tool, result (answered, refused, failed), why, rows, documents, invoices, took_ms`. `why` is one of a few fixed words, never input.
+
+`setup` needs an owner's connection. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add suggestions and add log rows, and takes the right to make temporary objects in this database from everyone but its owner, because Postgres gives that right to all logins. Running it twice changes nothing.
+
+- [ ] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
+- [ ] Tests: the settings of one call are gone in the next, also after an error on the same connection
+- [ ] Tests: a log that cannot be written means no answer; a failed call leaves its row; with Postgres down there is a plain message
+- [ ] Tests: call 61 in a minute is refused and logged, and another person is not affected; two people at the same time never get each other's rows
+- [ ] Implement, commit
+
+### 5. The five tools that look
+
+**Makes:** `tools.py`, the rest of `store.py`
+
+| Tool | Input |
+|---|---|
+| `list_waiting` | `carrier?`, `reason?` |
+| `get_document` | `document_id` |
+| `find_invoices` | `number?`, `carrier?`, `shipment?`, `issued_from?`, `issued_to?`, at least one |
+| `check_shipment` | `shipment` |
+| `summarise` | `received_from?`, `received_to?`, the last 30 days if empty |
+
+Text from a carrier sits under `written_by_the_carrier` in each answer, apart from our own values. Lists have `rows` and `there_are_more`. Amounts are text. Numbers and shipments are compared the way `invoice-intake` compares them (`number_key`, `shipment_key`).
+
+- [ ] Tests for each tool and each job, on a small set worked out by hand
+- [ ] Tests: not there and not allowed give exactly the same answer; 51 rows give 50 and `there_are_more`; counts leave out what the person may not see
+- [ ] Tests: hostile text in a number, file name and shipment comes back only under `written_by_the_carrier`; `'; DROP TABLE` in a search finds nothing and breaks nothing
+- [ ] Tests: a document whose values moved says why there are none; reasons say that they are from the day the file arrived
+- [ ] Test: each person is only offered the tools of their job
+- [ ] Implement, remove `who_am_i`, commit. All attempts except the suggestions pass
+
+### 6. Suggestions, and the card in the page
+
+**First in `invoice-intake`,** its own branch and pull request: it only adds to the API and the page, because the table came with task 2. A document in the API gets `suggestion: null | {"action", "why", "by", "at"}`, the newest one, only while it waits. Documents in the waiting list get `has_suggestion`.
+
+An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_unread`, when a reason may not be accepted, or when the original no longer reads the same.
+
+- [ ] API tests: each case above; decided documents have none; the newest wins; without this server everything answers as before
+- [ ] Page tests: the card shows the words from the design; HTML in it shows as text; it ticks and fills in nothing; it is read out by its heading; the list mark is more than a colour
+- [ ] Look at it in a real browser: light, dark and phone width
+
+**Then the tool:** `suggest(document_id, action, why)`, for Accounts, 20 an hour for each person, counted in the gate.
+
+- [ ] Tests: other jobs, a decided document, one that does not exist, `accept` with a bank reason or one that may not be accepted, `why` empty or too long, number 21: all refused, nothing saved
+- [ ] Implement both, commit, pull request
+
+### 7. The whole thing together
+
+**Makes:** the whole of `demo/ask.py`. It signs in as each person in the browser and asks the same four questions, so the differences are side by side. No AI.
+
+- [ ] One script starts everything on a clean copy: Postgres is there, `setup`, Keycloak, `serve`, demo
+- [ ] All attempts, over real HTTP. Targets: 0 get through, all allowed ones work, every call is in the log
+- [ ] The three pass checks that matter most, against the real Keycloak: right pass, pass of another client, expired pass
+- [ ] Break the riskiest lines on purpose, one at a time. A test has to notice each
+- [ ] **With the user:** ask the questions in Claude Code, leave one suggestion, decide it in the page
+
+### 8. Break it, then explain it
+
+- [ ] A fresh agent is told to break it, and the `security-review` skill runs over everything. Real findings get a test and a fix
+- [ ] README: what it is, a picture of the card, how to run it, how a request is checked, the attempts and their result, what the review found. The limit that Claude Code can go around the server stands near the top
+- [ ] The setting that gives Claude Code only this server's tools, tried out and written down, called a setting and not a wall
+- [ ] Update the handover
+
+## Review focus
+
+- A person's job changes while they are signed in: the old pass works for at most 5 minutes (tasks 1 and 7)
+- One database connection used for two people, one after the other (task 4)
+- A carrier's text that looks like an instruction, inside a reason and not only in a field (tasks 2 and 5)
+- A document read again after a suggestion: it has a new id, and the suggestion does not follow (task 6)
+- Keycloak changes its signing key: the next pass still works (task 1)
+
+## Needed from the user
+
+- Docker Desktop has to be open for tasks 1 and 7.
+- Claude Code on the command line is not on this Mac yet, only the app. Task 1 needs it, and only the user can sign in to it.
+- A GitHub repo for this project: later, and only on a yes. Its automatic checks need the tables of `invoice-intake`, which is private, so that choice comes up then.
+
+## Done when
+
+Everything in the targets table of the design is met, both apps' checks pass, and the user can walk through one request from the sign-in to the log.
