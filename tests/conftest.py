@@ -149,6 +149,8 @@ def owner() -> Iterator[Connection]:
         conn.execute("DROP SCHEMA IF EXISTS assistant CASCADE")
         conn.execute("DROP SCHEMA public CASCADE")
         conn.execute("CREATE SCHEMA public")
+        # A test that failed can leave one behind, and setup refuses to run when it finds it.
+        conn.execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata")
         # As in a new database. Setup takes these away, and they are not part of a schema of ours.
         conn.execute("GRANT TEMPORARY ON DATABASE invoice_mcp_test TO PUBLIC")
         conn.execute("GRANT EXECUTE ON FUNCTION lo_create, lo_creat, lo_from_bytea TO PUBLIC")

@@ -60,9 +60,9 @@ Other skills: `superpowers:test-driven-development` always, `superpowers:systema
 | `src/invoice_mcp/setup.sql`, `setup.py` | The login, its rights and the log table, and what runs it |
 | `compose.yaml`, `keycloak/northgate.json` | Sign-in with three made-up people |
 | `attempts/` | What must fail, what must work, and the script that tries it |
-| `demo/ask.py` | The demo client |
+| `demo/ask.py`, `demo/start.py` | The demo client, and what starts everything for it |
 
-**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses `number_key` and `shipment_key` from it, so a number is compared in one way everywhere, and the list of reason codes. The tests and attempts also use `migrate` and `load_file`.
+**What it takes from `invoice-intake`:** a uv path dependency on `../invoice-intake`. The server uses `number_key` and `shipment_key` from it, so a number is compared in one way everywhere, the reasons with their codes, and the rules of the page for a suggestion: `may_show`, `BANK_CODES` and `is_visible`. The tests and attempts also use `migrate` and `load_file`.
 
 ## Addresses
 
@@ -290,9 +290,10 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 | Each call sees one moment of the database | Otherwise an invoice that someone decides halfway could still be in the list of what waits |
 | A number shaped like a bank account gets its own answer | It is always hidden, so "there is no such shipment" could be false, and lead to paying twice. The answer depends only on what was typed, so it says nothing about our data |
 | A number of 60 characters also finds the longer one it was cut from | It is all that people can copy from an answer |
+| Left as it is: a shipment number over 60 characters that was shown cut is not found by that part | Ours have 8 characters, and only a carrier could write such a long one. The answer says "there is no such shipment, or you may not see it", and never "not billed" |
 | The login cannot make large objects | It would own something then, and could keep data in Postgres |
 | `suggest` asks `may_show` of `invoice-intake` whether an accept is allowed | The page uses the same rule, so it is written once. `suggest` only knows the reasons from the day the file arrived. The page checks again when it opens |
-| `demo/start.py` uses a database of its own, `invoice_demo` | The real one is not touched. It does change the password of the login, which belongs to the whole Postgres server |
+| `demo/start.py` uses a database of its own, `invoice_demo` | The real one is not touched. It does change the password of the login, which belongs to the whole Postgres server. So it has a setting of its own for the address, and says on the screen what it changes |
 | Migration 005 in `invoice-intake` | The timing test took 1.1 seconds on GitHub, and the target is 1. Texts too short to hold an account are no longer compared with every account |
 | Left as it is: looking up one shipment gets slower with many carriers and shipments | The view hides accounts in every shipment before it looks for one. 0.12 seconds with 4,000 shipments and 500 carriers, 1.1 with 16,000 and 2,000. There is a fix, but it makes the view harder to explain, and Northgate is far from that size |
 

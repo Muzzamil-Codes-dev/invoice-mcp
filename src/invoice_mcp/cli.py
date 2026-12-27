@@ -42,7 +42,8 @@ def _problem(error: psycopg.Error, command: str) -> str:
     address = "INVOICE_MCP_DATABASE_URL" if command == "serve" else "INVOICE_MCP_OWNER_URL"
     # Without a state, the error comes from psycopg itself and not from Postgres.
     if error.sqlstate is None and isinstance(error, psycopg.OperationalError):
-        return f"Could not open the database in {address}. Is Postgres running?"
+        hint = "Is Postgres running, and is the password right?"
+        return f"Could not open the database in {address}. {hint}"
     if error.sqlstate is None and isinstance(error, psycopg.ProgrammingError):
         return f"{address} is not a Postgres URL we can read."
     if isinstance(error, psycopg.errors.InsufficientPrivilege):

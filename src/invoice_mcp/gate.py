@@ -1,7 +1,7 @@
 """Every call of a tool goes through here: speed, job, one transaction, log.
 
-It knows the names of the tools, and nothing about what they do. The last two functions,
-`middleware` and `watched`, are where the toolkit comes in. The rest does not know it.
+It knows the names of the tools and of their inputs, and nothing about what they do. The last two
+functions, `middleware` and `watched`, are where the toolkit comes in. The rest does not know it.
 """
 
 import functools

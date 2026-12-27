@@ -1,7 +1,7 @@
 """Three people ask the same four questions, and get different answers. No AI.
 
 Each of them signs in through the browser. The questions are about the example files of
-invoice-intake, so demo/start.sh loads those first.
+invoice-intake, so demo/start.py loads those first.
 
 Run it with: uv run python -m demo.ask
 """

@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from invoice_intake.checks import shipment_key
 from invoice_intake.model import MAY_ACCEPT, Reason
-from invoice_intake.review import may_show
+from invoice_intake.review import BANK_CODES, may_show
 from invoice_intake.store import is_visible
 from invoice_intake.values import number_key
 from pydantic import AfterValidator, BeforeValidator, Field
@@ -313,10 +313,12 @@ def suggest(
 
 
 def _why_not_accept(reasons: list[Reason]) -> Refused:
-    if all(reason.may_accept for reason in reasons):
+    if any(not reason.may_accept for reason in reasons):
+        why, problem = Why.NEEDS_CORRECTION, "Something has to be corrected first"
+    elif any(reason.code in BANK_CODES for reason in reasons):
         why, problem = Why.BANK, "The bank details changed or could not be read"
     else:
-        why, problem = Why.NEEDS_CORRECTION, "Something has to be corrected first"
+        raise LookupError("the page holds this back for a reason we do not know")
     return Refused(
         why,
         f"{problem}, so only a person can start with accepting this. You can suggest to reject it.",
