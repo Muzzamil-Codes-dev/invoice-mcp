@@ -79,12 +79,13 @@ The job and the carriers are set in the sign-in service and travel in the pass. 
 
 **Bank details in the wrong place.** An account can end up in another field. The views deal with that before anything is cut:
 - When the columns of a row have moved, none of its values are shown. An account could be sitting where the invoice number belongs.
-- A text that contains an account we know is masked, however it is spaced. Accounts on file and on loaded invoices count everywhere. One that was only seen in a carrier's file counts for that carrier's own text, or a carrier could use it to blank out other people's data.
+- A text that contains an account we know is masked, however it is spaced. Accounts on file and on loaded invoices count everywhere. One that was only seen in a carrier's file counts for the text of that carrier's own files, or a carrier could use it to blank out other people's data, or an invoice of its own that we already loaded.
 - A text that contains something shaped like an IBAN is masked.
 
 What is left, because we cannot recognise it or because catching it would hide too much:
 - a new account of an unusual shape that a carrier types into, say, the invoice number
 - an account written with look-alike letters from another alphabet
+- part of an account, such as the last 8 digits, or an account of fewer than 8 characters
 - an account that used to be on file, or one that the rows of an invoice disagree on
 
 And the other way round: some harmless text looks like an IBAN and is hidden, such as a file name with a date and time in it.
