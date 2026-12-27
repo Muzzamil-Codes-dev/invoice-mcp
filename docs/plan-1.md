@@ -98,7 +98,7 @@ class PassChecker(TokenVerifier): async def verify_token(self, token: str) -> Ac
 
 A good pass: signed with RS256 by a key from Keycloak, `iss` is the Keycloak address above, `aud` contains this server's address, `exp` has not passed (no slack, because the toolkit checks it again without any), the scope holds `invoices`, and exactly one of the three jobs. A manager needs at least one carrier. Operations and Accounts have all carriers, whatever the pass says.
 
-Everything that goes wrong while checking gives `None`, never a crash: a signed pass can still hold values of the wrong type. `exp`, `iss`, `aud` and `sub` are required. Keys are fetched in a worker thread. Allowed hosts and origins are set by hand, not left to the toolkit's default.
+Everything that goes wrong while checking gives `None`, never a crash: a signed pass can still hold values of the wrong type. `exp`, `iss`, `aud` and `sub` are required. Keys are fetched without holding up anyone else, at most once in 30 seconds and with a hard time limit, and are forgotten after 5 minutes without a new copy. Allowed hosts and origins are set by hand, not left to the toolkit's default.
 
 In Keycloak: clients `claude-code` and `demo`, both without a secret and with PKCE, so the log can tell them apart, a scope `invoices` whose audience mapper adds this server's address, passes of 5 minutes, and people `olu` (operations), `mina` (manager of `harbour-line`) and `ada` (accounts). No admin account.
 
