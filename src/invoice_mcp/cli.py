@@ -1,6 +1,7 @@
 """The command line: serve."""
 
 import argparse
+import logging
 
 import uvicorn
 
@@ -18,5 +19,15 @@ def main(arguments: list[str] | None = None) -> int:
 
 def _serve() -> int:
     print(f"Listening on {ADDRESS} (press Ctrl+C to stop)")
+    logging.getLogger("uvicorn.access").addFilter(_without_query)
     uvicorn.run(create_app(), host=HOST, port=PORT, log_level="info")
     return 0
+
+
+def _without_query(record: logging.LogRecord) -> bool:
+    """A pass that someone wrongly puts in the address must not end up in the output."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(
+            value.partition("?")[0] if isinstance(value, str) else value for value in record.args
+        )
+    return True
