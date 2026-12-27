@@ -1,5 +1,6 @@
-"""Puts the server together: the pass check, the allowed hosts and the tools."""
+"""Puts the server together: the pass check, the allowed hosts, the gate and the tools."""
 
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from mcp.server.auth.settings import AuthSettings
@@ -8,10 +9,17 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
+from invoice_mcp.gate import Gate, watched
 from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, SCOPE, PassChecker, current_person
+from invoice_mcp.store import DEFAULT_URL
 
 
-def create_app(issuer: str = ISSUER, keys_url: str | None = None) -> Starlette:
+def create_app(
+    issuer: str = ISSUER,
+    keys_url: str | None = None,
+    database_url: str = DEFAULT_URL,
+    tools: Sequence[Callable[..., Any]] | None = None,
+) -> Starlette:
     """The tests and the attempts give their own sign-in service, to sign their own passes."""
     server = MCPServer(
         "invoice-mcp",
@@ -23,8 +31,10 @@ def create_app(issuer: str = ISSUER, keys_url: str | None = None) -> Starlette:
             required_scopes=[SCOPE],
             validate_token_resource=False,  # PassChecker already checks who the pass is for
         ),
+        middleware=[Gate(database_url).middleware],
     )
-    server.tool()(who_am_i)
+    for tool in tools or (who_am_i,):
+        server.add_tool(watched(tool))
     return server.streamable_http_app(
         json_response=True,
         stateless_http=True,  # nothing is remembered between requests, so nothing can mix

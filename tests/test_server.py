@@ -10,17 +10,18 @@ from invoice_mcp.server import create_app
 from tests.conftest import signed
 
 SIGN_IN_INFORMATION = "http://127.0.0.1:8020/.well-known/oauth-protected-resource/mcp"
+HEADERS = {"Accept": "application/json, text/event-stream"}
 
 
 @pytest.fixture
-def client(keys_url: str) -> Iterator[TestClient]:
-    app = create_app(keys_url=keys_url)
+def client(keys_url: str, login_url: str) -> Iterator[TestClient]:
+    app = create_app(keys_url=keys_url, database_url=login_url)
     with TestClient(app, base_url="http://127.0.0.1:8020") as client:
         yield client
 
 
 def ask(client: TestClient, token: str | None, **headers: str) -> Response:
-    sent = {"Accept": "application/json, text/event-stream"} | headers
+    sent = HEADERS | headers
     if token is not None:
         sent["Authorization"] = f"Bearer {token}"
     call = {
