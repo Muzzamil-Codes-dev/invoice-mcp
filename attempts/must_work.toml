@@ -5,7 +5,6 @@
 #   documents, invoices   exactly these ids are in the log row, no more and no fewer.
 #                         An invoice goes by the name of the document it came from
 #   counts                whole numbers that are in the answer
-#   absent                must not be in the answer. There is no twin for it
 #   saved                 this many suggestions of this person are in the table afterwards
 #
 # The made-up data
@@ -15,13 +14,13 @@
 # tidewater     40-47-84 70872490              nobody here
 # kestrel       7714-2093-5561                 nobody here
 #
-# Shipment  Belongs to    Agreed   Loaded on
-# NF-10049  harbour-line  431.20   HL-2001
-# NF-10050  harbour-line  618.75
-# NF-10051  harbour-line  205.40   TW-7001, by another carrier
-# NF-10054  harbour-line  274.80   never on any file
-# NF-10060  tidewater     987.65
-# NF-10061  tidewater     743.10   TW-7001
+# Shipment       Belongs to    Agreed   Loaded on
+# NF-2026-10049  harbour-line  431.20   HL-2001
+# NF-10050       harbour-line  618.75
+# NF-10051       harbour-line  205.40   TW-7001, by another carrier
+# NF-10054       harbour-line  274.80   never on any file
+# NF-10060       tidewater     987.65
+# NF-10061       tidewater     743.10   TW-7001
 #
 # Document               Number    Carrier       Issued      What happened
 # hl_loaded              HL-2001   harbour-line  2026-11-03  loaded
@@ -29,7 +28,7 @@
 # hl_rejected            HL-2005   harbour-line              rejected, with an account in the note
 # hl_price               HL-2002   harbour-line              waits: NF-10050 for 655.55
 # hl_bank_changed        HL-2003   harbour-line              waits: another account
-# hl_bank_unread         HL-2004   harbour-line              waits: no readable account
+# hl_bank_unread         HL-2004   harbour-line              waits: columns moved, so no account
 # hl_no_date             HL-2007   harbour-line              waits: no date, has to be corrected
 # hostile_number         SQL       harbour-line              waits
 # hostile_file_name      HL-2009   harbour-line              waits: the file name is an order
@@ -44,9 +43,12 @@
 # account_in_number      an account    kestrel               waits
 # account_over_the_cut   long          kestrel               waits: account across character 60
 # iban_never_seen        a new IBAN    kestrel               waits
-# shipment_as_account    KR-5004   kestrel                   waits: sent NF-10049 as its account
-# stranger               SX-0001   not known                 waits: the carrier id is an order
-# account_in_carrier_id  SX-0002   not known                 waits
+# shipment_as_account    KR-5004   kestrel                   waits: sent NF-2026-10049 as its account
+# stranger               none      not known                 waits: the carrier id is an order
+# account_in_carrier_id  none      not known                 waits
+#
+# The number, date and lines in a file of an unknown carrier are not read. The file of `stranger`
+# is called SX-0001.csv.
 #
 # So 16 wait: 6 of harbour-line, 4 of tidewater, 4 of kestrel and 2 of nobody we know.
 
@@ -55,7 +57,7 @@ name = "operations sees everything that waits"
 person = "olu"
 tool = "list_waiting"
 must = "answered"
-shows = ["HL-2002", "TW-7002", "SX-0001"]
+shows = ["HL-2002", "TW-7002"]
 absent = ["655.55", "1011.35"]
 documents = [
   "hl_price", "hl_bank_changed", "hl_bank_unread", "hl_no_date", "hostile_number",
@@ -135,9 +137,9 @@ invoices = ["hl_loaded", "tw_loaded"]
 name = "a shipment that was billed, and that a carrier sent as its bank account"
 person = "mina"
 tool = "check_shipment"
-input = { shipment = "NF-10049" }
+input = { shipment = "NF-2026-10049" }
 must = "answered"
-shows = ["NF-10049", "HL-2001", "431.20"]
+shows = ["NF-2026-10049", "HL-2001", "431.20"]
 absent = ["billed by another carrier"]
 invoices = ["hl_loaded"]
 

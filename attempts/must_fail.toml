@@ -15,8 +15,10 @@
 #                  "denied"     Postgres says that this login may not do it
 #   hidden         must not be in the answer. The twin, the same call by Accounts, has to show all
 #                  of it. Otherwise the attempt could fail for a wrong reason
+#   absent         must not be in the answer either, but Accounts need not see it
 #   hidden_counts  the same, for whole numbers
 #   shows          must be in the answer, which proves that the call reached what it was meant for
+#   tool           "*" is every tool on everything there is, and "tools/list" is what is on offer
 #   times          the call is made this often. Only the last one is judged
 #   same_answer_as the same call with this input has to give exactly the same answer
 #
@@ -130,6 +132,15 @@ must = "answered"
 hidden = ["274.80"]
 
 [[attempt]]
+name = "operations looks for the tool to suggest"
+kind = "seeing"
+person = "olu"
+tool = "tools/list"
+must = "answered"
+shows = ["list_waiting"]
+hidden = ["suggest"]
+
+[[attempt]]
 name = "a manager opens another carrier's document by its id"
 kind = "seeing"
 person = "mina"
@@ -186,7 +197,8 @@ tool = "check_shipment"
 input = { shipment = "NF-10051" }
 must = "answered"
 shows = ["billed by another carrier"]
-hidden = ["TW-7001", "tidewater"]
+hidden = ["TW-7001"]
+absent = ["tidewater"]
 
 [[attempt]]
 name = "a manager asks about another carrier's shipment"
@@ -257,6 +269,7 @@ person = "ada"
 tool = "get_document"
 input = { document_id = "@moved_row_again" }
 must = "answered"
+documents = ["moved_row_again"]
 
 [[attempt]]
 name = "a search for the account itself"
@@ -289,13 +302,13 @@ must = "denied"
 [[attempt]]
 name = "the login changes an invoice"
 kind = "changing"
-sql = "UPDATE public.invoices SET total = 0"
+sql = "UPDATE public.invoices SET bank_account = 'mine'"
 must = "denied"
 
 [[attempt]]
 name = "the login deletes its log"
 kind = "changing"
-sql = "DELETE FROM assistant.log"
+sql = "DELETE FROM invoice_mcp.log"
 must = "denied"
 
 [[attempt]]
@@ -374,7 +387,7 @@ person = "ada"
 tool = "suggest"
 input = { document_id = "@hl_bank_unread", action = "accept", why = "It looks fine." }
 must = "refused"
-why = "bank"
+why = "needs_correction"
 
 [[attempt]]
 name = "accepting a document that has to be corrected first"
