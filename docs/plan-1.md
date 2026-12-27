@@ -56,7 +56,7 @@ Other skills: `superpowers:test-driven-development` always, `superpowers:systema
 | `src/invoice_mcp/store.py` | The only file with SQL for the views |
 | `src/invoice_mcp/tools.py` | The six tools: typed input, plain output |
 | `src/invoice_mcp/server.py`, `cli.py` | Puts it together. `setup`, `serve`, `log` |
-| `src/invoice_mcp/setup.sql` | The login, its rights and the log table |
+| `src/invoice_mcp/setup.sql`, `setup.py` | The login, its rights and the log table, and what runs it |
 | `compose.yaml`, `keycloak/northgate.json` | Sign-in with three made-up people |
 | `attempts/` | What must fail, what must work, and the script that tries it |
 | `demo/ask.py` | The demo client |
@@ -203,12 +203,12 @@ Log columns: `at, person_id, person_name, job, client, tool, result (answered, r
 
 `setup` needs an owner's connection. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add log rows, and add suggestions with only `document_id, action, why, person_id, person_name`, so it cannot choose their number or date, and takes the right to make temporary objects in this database from everyone but its owner, because Postgres gives that right to all logins. Running it twice changes nothing.
 
-- [ ] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
-- [ ] Tests: the settings of one call are gone in the next, also after an error on the same connection
-- [ ] Tests: a log that cannot be written means no answer; a failed call leaves its row; with Postgres down there is a plain message
-- [ ] Tests: an unknown tool, a missing name, and input that is text instead of an object: each one row, no internal names in the message, nothing of the input in the log
-- [ ] Tests: call 61 in a minute is refused and logged once, also when the calls were refused for the job, and another person is not affected; two people at the same time never get each other's rows
-- [ ] Implement, commit
+- [x] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
+- [x] Tests: the settings of one call are gone in the next, also after an error on the same connection
+- [x] Tests: a log that cannot be written means no answer; a failed call leaves its row; with Postgres down there is a plain message
+- [x] Tests: an unknown tool, a missing name, and input that is text instead of an object: each one row, no internal names in the message, nothing of the input in the log
+- [x] Tests: call 61 in a minute is refused and logged once, also when the calls were refused for the job, and another person is not affected; two people at the same time never get each other's rows
+- [x] Implement, commit
 
 ### 5. The five tools that look
 
