@@ -1,0 +1,74 @@
+from typing import Any
+
+import pytest
+
+from invoice_mcp.people import Job, Person, person_from
+
+
+def claims(**changes: Any) -> dict[str, Any]:
+    """A manager's pass, already checked. A change to None takes that value out."""
+    good = {
+        "sub": "7f3a",
+        "name": "Mina Berg",
+        "azp": "claude-code",
+        "jobs": ["carrier-manager"],
+        "carriers": ["harbour-line"],
+    } | changes
+    return {key: value for key, value in good.items() if value is not None}
+
+
+def test_a_manager_has_their_own_carriers() -> None:
+    assert person_from(claims()) == Person(
+        id="7f3a",
+        name="Mina Berg",
+        job=Job.MANAGER,
+        carriers=frozenset({"harbour-line"}),
+        client="claude-code",
+    )
+
+
+@pytest.mark.parametrize("job", [Job.OPERATIONS, Job.ACCOUNTS])
+@pytest.mark.parametrize("carriers", [None, [], ["harbour-line"], 7])
+def test_the_other_jobs_have_all_carriers_whatever_the_pass_says(job: Job, carriers: Any) -> None:
+    person = person_from(claims(jobs=[job.value], carriers=carriers))
+    assert person is not None
+    assert (person.job, person.carriers) == (job, None)
+
+
+def test_roles_that_are_not_jobs_are_left_aside() -> None:
+    """Keycloak has roles of its own, and can put them next to the job."""
+    person = person_from(claims(jobs=["offline_access", "accounts"]))
+    assert person is not None
+    assert person.job is Job.ACCOUNTS
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        None,
+        [],
+        ["director"],
+        ["operations", "accounts"],
+        ["operations", "carrier-manager"],
+        "accounts",
+        {"accounts": True},
+        7,
+        [["accounts"]],
+        ["accounts", 7],
+    ],
+)
+def test_no_single_job_means_nobody(jobs: Any) -> None:
+    assert person_from(claims(jobs=jobs)) is None
+
+
+@pytest.mark.parametrize(
+    "carriers", [None, [], "harbour-line", {"harbour-line": 1}, 7, ["harbour-line", 7], [""]]
+)
+def test_a_manager_without_a_proper_list_of_carriers_is_nobody(carriers: Any) -> None:
+    assert person_from(claims(carriers=carriers)) is None
+
+
+@pytest.mark.parametrize("field", ["sub", "name", "azp"])
+@pytest.mark.parametrize("value", [None, "", 7, ["7f3a"]])
+def test_who_and_which_program_have_to_be_known(field: str, value: Any) -> None:
+    assert person_from(claims(**{field: value})) is None

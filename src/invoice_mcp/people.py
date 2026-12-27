@@ -1,0 +1,49 @@
+"""Who is asking, and what each job may do. The only place that says so."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+
+class Job(StrEnum):
+    OPERATIONS = "operations"
+    MANAGER = "carrier-manager"
+    ACCOUNTS = "accounts"
+
+
+@dataclass(frozen=True)
+class Person:
+    id: str
+    name: str
+    job: Job
+    carriers: frozenset[str] | None  # None means all
+    client: str  # the program they used
+
+
+def person_from(claims: Mapping[str, Any]) -> Person | None:
+    """The person in a pass that was already checked, or None if it does not say clearly who."""
+    who = [claims.get("sub"), claims.get("name"), claims.get("azp")]
+    names = _texts(claims.get("jobs"))
+    if not _texts(who) or not names:
+        return None
+
+    # Keycloak can add roles of its own, so what is not a job is left aside.
+    jobs = [job for job in Job if job in names]
+    if len(jobs) != 1:
+        return None
+    job = jobs[0]
+
+    carriers = None
+    if job is Job.MANAGER:
+        carriers = _texts(claims.get("carriers"))
+        if not carriers:
+            return None
+    return Person(claims["sub"], claims["name"], job, carriers, claims["azp"])
+
+
+def _texts(value: Any) -> frozenset[str] | None:
+    """The texts in a list, or None if it is not a list or holds anything else."""
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        return None
+    return frozenset(value)
