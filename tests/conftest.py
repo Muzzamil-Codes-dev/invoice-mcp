@@ -3,7 +3,7 @@
 import json
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import Any
 
@@ -15,6 +15,11 @@ from invoice_mcp.passes import ADDRESS, ISSUER
 
 KEY = generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 def claims(**changes: Any) -> dict[str, Any]:
@@ -34,28 +39,73 @@ def claims(**changes: Any) -> dict[str, Any]:
     return {key: value for key, value in good.items() if value is not None}
 
 
-def signed(key: RSAPrivateKey = KEY, **changes: Any) -> str:
+def signed(key: RSAPrivateKey = KEY, kid: str = "test", **changes: Any) -> str:
     """PyJWT's own `encode` refuses some wrong types, so this signs the bytes as they are."""
     body = json.dumps(claims(**changes)).encode()
-    return jwt.PyJWS().encode(body, key, algorithm="RS256", headers={"kid": "test"})
+    return jwt.PyJWS().encode(body, key, algorithm="RS256", headers={"kid": kid})
+
+
+def published(key: RSAPrivateKey = KEY, **changes: Any) -> dict[str, Any]:
+    """A key the way Keycloak publishes it."""
+    public = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    return public | {"kid": "test", "alg": "RS256", "use": "sig"} | changes
+
+
+class KeyServer:
+    """Publishes keys. A test can change what it answers, and make it slow or broken."""
+
+    def __init__(self) -> None:
+        self.answer = json.dumps({"keys": [published()]}).encode()
+        self.status = 200
+        self.drips = False
+        self.asked = 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                outer.asked += 1
+                try:
+                    if outer.drips:
+                        self._drip()
+                    self.send_response(outer.status)
+                    self.end_headers()
+                    self.wfile.write(outer.answer)
+                except OSError:
+                    pass  # the other side gave up
+
+            def _drip(self) -> None:
+                """One header, a letter at a time, so no single read ever takes long."""
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nX: ")
+                gives_up = time.monotonic() + 3
+                while outer.drips and time.monotonic() < gives_up:
+                    self.wfile.write(b"x")
+                    time.sleep(0.01)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._http.server_port}/keys"
+        Thread(target=self._http.serve_forever, args=(0.01,), daemon=True).start()
+
+    def publish(self, *keys: dict[str, Any]) -> None:
+        self.answer = json.dumps({"keys": keys}).encode()
+
+    def stop(self) -> None:
+        self.drips = False
+        self._http.shutdown()
+        self._http.server_close()
+
+
+@pytest.fixture
+def key_server() -> Iterator[KeyServer]:
+    server = KeyServer()
+    yield server
+    server.stop()
 
 
 @pytest.fixture(scope="session")
 def keys_url() -> Iterator[str]:
-    public = jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key(), as_dict=True)
-    answer = json.dumps({"keys": [public | {"kid": "test", "alg": "RS256", "use": "sig"}]})
-
-    class Keys(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(answer.encode())
-
-        def log_message(self, format: str, *args: Any) -> None:
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Keys)
-    Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/keys"
-    server.shutdown()
-    server.server_close()
+    server = KeyServer()
+    yield server.url
+    server.stop()

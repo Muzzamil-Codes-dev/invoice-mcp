@@ -1,12 +1,12 @@
 """Checks a pass from the sign-in service. A good one becomes a person."""
 
-import asyncio
 import logging
 
 import jwt
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from invoice_mcp.keys import Keys
 from invoice_mcp.people import Person, person_from
 
 ISSUER = "http://localhost:8030/realms/northgate"
@@ -28,22 +28,25 @@ class Pass(AccessToken):
 class PassChecker(TokenVerifier):
     def __init__(self, issuer: str, keys_url: str) -> None:
         self._issuer = issuer
-        self._keys = jwt.PyJWKClient(keys_url, timeout=5)
+        self._keys = Keys(keys_url)
 
     async def verify_token(self, token: str) -> Pass | None:
         try:
-            # In a thread, because fetching the keys would hold up everyone else.
-            return await asyncio.to_thread(self._check, token)
+            kid = jwt.get_unverified_header(token)["kid"]
+            key = await self._keys.find(kid)
+            if key is None:
+                raise ValueError("the pass is signed with a key we do not know")
+            return self._check(token, key)
         except Exception as error:
             # Any error, because a signed pass can still hold values of a type nobody expects.
             # Only the kind of error: its text can quote the pass.
             log.warning("A pass was refused: %s", type(error).__name__)
             return None
 
-    def _check(self, token: str) -> Pass:
+    def _check(self, token: str, key: jwt.PyJWK) -> Pass:
         claims = jwt.decode(
             token,
-            self._keys.get_signing_key_from_jwt(token),
+            key,
             algorithms=["RS256"],  # ours, never the one the pass asks for
             issuer=self._issuer,
             audience=ADDRESS,
