@@ -1,5 +1,6 @@
 """The gate over HTTP, with small made-up tools under the names of the real ones."""
 
+import contextlib
 import time
 from collections import Counter
 from collections.abc import Iterator
@@ -12,7 +13,7 @@ import httpx2
 import pytest
 from invoice_intake.store import Connection
 from invoice_intake.store import Store as Invoices
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from psycopg.rows import dict_row
 from starlette.testclient import TestClient
@@ -22,14 +23,14 @@ from invoice_mcp.gate import Gate, Limit, Refused, Why, current_call
 from invoice_mcp.passes import ADDRESS
 from invoice_mcp.people import Job, Person
 from invoice_mcp.server import create_app
-from tests.conftest import signed
+from invoice_mcp.store import connect
+from tests.conftest import NOBODY_HOME, signed
 from tests.test_server import HEADERS
 
 ADA = Person("1b2c", "Ada Lind", Job.ACCOUNTS, None, "demo")
 OLU: dict[str, Any] = {"sub": "olu", "name": "Olu Hart", "jobs": ["operations"]}
 MINA = {"sub": "mina", "jobs": ["carrier-manager"], "carriers": ["harbour-line"]}
 TOM = {"sub": "tom", "jobs": ["carrier-manager"], "carriers": ["tidewater"]}
-NOBODY_HOME = "postgresql://invoice_assistant@127.0.0.1:9/invoice_mcp_test"
 
 
 def list_waiting() -> list[str]:
@@ -38,7 +39,7 @@ def list_waiting() -> list[str]:
     call.store.conn.execute("SELECT pg_sleep(0.02)")
     found = call.store.conn.execute("SELECT ref FROM assistant.shipments ORDER BY ref")
     refs = [ref for (ref,) in found]
-    call.rows, call.documents, call.invoices = len(refs), [7], [8, 9]
+    call.showed(rows=len(refs), documents=[7], invoices=[8, 9])
     return refs
 
 
@@ -57,7 +58,13 @@ def check_shipment(shipment: str) -> str:
 
 
 def summarise() -> dict[str, int]:
+    current_call().showed(rows=0, documents=[], invoices=[])
     return "planted"  # type: ignore[return-value]
+
+
+def who_am_i() -> str:
+    """Forgets to say what it showed."""
+    return "planted"
 
 
 def suggest(why: str) -> str:
@@ -68,10 +75,11 @@ def suggest(why: str) -> str:
     )
     if why == "crash":
         raise RuntimeError
+    current_call().showed(rows=0, documents=[], invoices=[])
     return "saved"
 
 
-MADE_UP = (list_waiting, get_document, find_invoices, check_shipment, summarise, suggest)
+MADE_UP = (list_waiting, get_document, find_invoices, check_shipment, summarise, who_am_i, suggest)
 
 
 @pytest.fixture
@@ -173,6 +181,10 @@ def test_the_wrong_job_never_reaches_the_tool(client: TestClient, owner: Connect
         ),
         ({"name": "get_document", "arguments": {}}, "get_document", "input"),
         ({"name": "get_document"}, "get_document", "input"),
+        # The toolkit has a check of its own for these, and it must not come before the gate.
+        ({"name": "list_waiting", "requestState": "planted"}, "list_waiting", "input"),
+        ({"name": "list_waiting", "requestState": 7}, "list_waiting", "input"),
+        ({"name": "list_waiting", "_meta": "planted"}, "list_waiting", "input"),
     ],
     ids=str,
 )
@@ -188,8 +200,13 @@ def test_broken_calls_have_a_row_and_a_plain_message(
 
 @pytest.mark.parametrize(
     ("tool", "values"),
-    [("find_invoices", {"number": "7"}), ("check_shipment", {"shipment": "7"}), ("summarise", {})],
-    ids=["a crash", "what Postgres refuses", "an answer of the wrong shape"],
+    [
+        ("find_invoices", {"number": "7"}),
+        ("check_shipment", {"shipment": "7"}),
+        ("summarise", {}),
+        ("who_am_i", {}),
+    ],
+    ids=["a crash", "what Postgres refuses", "an answer of the wrong shape", "nothing reported"],
 )
 def test_a_call_that_fails_leaves_its_row(
     client: TestClient,
@@ -202,8 +219,7 @@ def test_a_call_that_fails_leaves_its_row(
     assert outcomes(owner) == [(tool, "failed", "error")]
     ours = [record.getMessage() for record in caplog.records if record.name == gate.__name__]
     assert len(ours) == 1 and "\n" not in ours[0]
-    if tool != "summarise":  # there the toolkit reports a mistake of ours, with its text
-        assert "planted" not in caplog.text
+    assert tool in ours[0] and "planted" not in caplog.text
 
 
 def test_what_a_failed_call_did_is_taken_back(client: TestClient, owner: Connection) -> None:
@@ -316,6 +332,7 @@ def test_people_at_the_same_time_only_get_their_own(client: TestClient, owner: C
 async def test_someone_who_hangs_up_still_has_a_row(login_url: str, owner: Connection) -> None:
     async def slow() -> dict[str, Any]:
         await anyio.sleep(0.05)
+        current_call().showed(rows=0, documents=[], invoices=[])
         return {}
 
     with anyio.move_on_after(0.01):
@@ -323,22 +340,44 @@ async def test_someone_who_hangs_up_still_has_a_row(login_url: str, owner: Conne
     assert outcomes(owner) == [("list_waiting", "answered", None)]
 
 
-async def test_a_crowd_does_not_use_up_the_connections(login_url: str) -> None:
-    inside = most = 0
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Connection, int]]:
+    """Every connection the gate opens, and how many were open just then."""
+    opened: list[tuple[Connection, int]] = []
 
-    async def slow() -> dict[str, Any]:
-        nonlocal inside, most
-        inside += 1
-        most = max(most, inside)
+    def counted(url: str) -> Connection:
+        conn = connect(url)
+        opened.append((conn, 1 + sum(not earlier.closed for earlier, _ in opened)))
+        return conn
+
+    monkeypatch.setattr(gate, "connect", counted)
+    return opened
+
+
+@pytest.mark.parametrize("tool", ["list_waiting", "get_document", "find_invoices", "planted"])
+async def test_a_crowd_does_not_use_up_the_connections(
+    login_url: str, opened: list[tuple[Connection, int]], tool: str
+) -> None:
+    async def run() -> dict[str, Any]:
         await anyio.sleep(0.02)
-        inside -= 1
+        if tool == "get_document":
+            raise Refused(Why.NOT_FOUND, "")
+        if tool == "find_invoices":
+            raise LookupError
+        current_call().showed(rows=0, documents=[], invoices=[])
         return {}
 
-    gate = Gate(login_url)
+    async def ask() -> None:
+        with contextlib.suppress(Refused):
+            await crowded.answer(ADA, tool, run)
+
+    crowded = Gate(login_url)
     async with anyio.create_task_group() as crowd:
         for _ in range(50):
-            crowd.start_soon(gate.answer, ADA, "list_waiting", slow)
-    assert 1 < most <= 20
+            crowd.start_soon(ask)
+    assert len(opened) >= 50
+    assert 1 < max(count for _, count in opened) <= 20
+    assert all(conn.closed for conn, _ in opened)
 
 
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
@@ -356,3 +395,27 @@ async def test_the_client_of_the_toolkit_understands_it(
         assert "suggest" not in {tool.name for tool in (await real.list_tools()).tools}
         assert (await real.call_tool("suggest", {"why": "x"})).is_error
         assert not (await real.call_tool("list_waiting", {})).is_error
+        assert real.server_capabilities.tools is not None
+        assert real.server_capabilities.prompts is None
+        assert real.server_capabilities.resources is None
+
+
+async def test_nobody_can_keep_a_stream_open(keys_url: str, login_url: str) -> None:
+    app = create_app(keys_url=keys_url, database_url=login_url, tools=MADE_UP)
+    headers = {"Authorization": f"Bearer {signed()}", "Host": "127.0.0.1:8020"}
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(headers=headers, transport=httpx2.ASGITransport(app)) as http,
+        Client(streamable_http_client(ADDRESS, http_client=http), mode="auto") as real,
+    ):
+        with anyio.fail_after(5), pytest.raises(MCPError, match="does not do that"):
+            async with real.listen(tools_list_changed=True):
+                pass
+
+
+@pytest.mark.parametrize("method", ["prompts/list", "resources/list", "resources/read", "planted"])
+def test_what_we_do_not_need_is_refused(client: TestClient, method: str) -> None:
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}
+    headers = HEADERS | {"Authorization": f"Bearer {signed()}"}
+    answer = client.post("/mcp", json=message, headers=headers).json()
+    assert answer["error"] == {"code": -32601, "message": "This server does not do that."}

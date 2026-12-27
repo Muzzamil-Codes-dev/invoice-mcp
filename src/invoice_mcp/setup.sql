@@ -12,12 +12,12 @@ END $$;
 -- First take away everything, because a login that is already there could do more than it should.
 
 ALTER ROLE invoice_assistant LOGIN
-    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+    CONNECTION LIMIT -1 VALID UNTIL 'infinity';
 ALTER ROLE invoice_assistant RESET ALL;
 
--- What it owns goes to the owner first. Otherwise DROP OWNED would delete it, and here it should
--- only take away the rights that were given to the login.
-REASSIGN OWNED BY invoice_assistant TO CURRENT_USER;
+-- Takes back every right that was given to it. It deletes nothing: setup.py stops earlier if the
+-- login owns anything here.
 DROP OWNED BY invoice_assistant;
 
 DO $$
@@ -35,9 +35,6 @@ BEGIN
     -- Postgres lets every login make temporary tables. That can only be taken from all of them.
     EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
 END $$;
-
--- Before Postgres 15, every login could also add tables here.
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 
 -- The log. The tables of the invoices belong to invoice-intake, so this has a schema of its own.
@@ -61,6 +58,15 @@ CREATE TABLE IF NOT EXISTS invoice_mcp.log (
 );
 
 
+-- What everyone may do, the login may do too. So nobody but the owner keeps any right here.
+-- Postgres itself gives everyone the right to call every function.
+
+REVOKE ALL ON SCHEMA public, assistant, invoice_mcp FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA public, assistant, invoice_mcp FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, assistant, invoice_mcp FROM PUBLIC;
+REVOKE ALL ON ALL ROUTINES IN SCHEMA public, assistant, invoice_mcp FROM PUBLIC;
+
+
 -- Then give it these rights and no others. It cannot choose an id or a time.
 
 GRANT USAGE ON SCHEMA assistant, invoice_mcp TO invoice_assistant;
@@ -73,6 +79,18 @@ GRANT SELECT ON
     assistant.invoices,
     assistant.invoice_lines,
     assistant.shipments
+TO invoice_assistant;
+
+-- The views call these as the login. None of them reads a table.
+GRANT EXECUTE ON FUNCTION
+    assistant.may_see,
+    assistant.may_see_prices,
+    assistant.price,
+    assistant.plain,
+    assistant.holds_account,
+    assistant.is_account,
+    assistant.masked,
+    assistant.carrier_text
 TO invoice_assistant;
 
 GRANT INSERT (document_id, action, why, person_id, person_name)

@@ -1,6 +1,7 @@
 """Every call of a tool goes through here: speed, job, one transaction, log.
 
-It knows the names of the tools, and nothing about what they do.
+It knows the names of the tools, and nothing about what they do. The last two functions,
+`middleware` and `watched`, are where the toolkit comes in. The rest does not know it.
 """
 
 import functools
@@ -19,11 +20,21 @@ from anyio import CancelScope, Semaphore
 from anyio.to_thread import run_sync as in_thread
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
+from mcp_types import METHOD_NOT_FOUND
 from mcp_types.methods import serialize_server_result
 
 from invoice_mcp.passes import current_person
 from invoice_mcp.people import TOOLS, Person, allowed
 from invoice_mcp.store import LogRow, Store, connect
+
+CALLS_A_MINUTE = 60
+SUGGESTIONS_AN_HOUR = 20
+MOST_CONNECTIONS = 20  # Postgres takes 100 by default, and the invoice page needs some too
+
+# What an assistant needs: to get to know the server, and the tools. The toolkit offers more, such
+# as streams that stay open, and one person could open as many of those as they like.
+PASSED_ON = ("initialize", "server/discover", "ping")
 
 FAILED = "The server could not answer. Please try again later."
 
@@ -54,15 +65,19 @@ class Refused(Exception):
 
 @dataclass
 class Call:
-    """One for each request. The tool fills in what it showed, for the log."""
+    """One for each request."""
 
     person: Person
     store: Store  # inside the open transaction
-    rows: int = 0
+    rows: int | None = None  # None until the tool says what it showed
     documents: list[int] = field(default_factory=list)
     invoices: list[int] = field(default_factory=list)
     started: bool = False  # the input was right, and the tool began
     error: Exception | None = None  # what the tool raised
+
+    def showed(self, *, rows: int, documents: list[int], invoices: list[int]) -> None:
+        """Every tool has to say this before it answers, for the log. The last two are ids."""
+        self.rows, self.documents, self.invoices = rows, documents, invoices
 
 
 _call: ContextVar[Call] = ContextVar("call")
@@ -95,21 +110,132 @@ class Limit:
         return False
 
 
+def _report(what: str, error: Exception) -> None:
+    """The kind of error and where, on one line. Not its text, which can quote an invoice."""
+    steps = traceback.extract_tb(error.__traceback__)
+    where = " > ".join(f"{Path(step.filename).name}:{step.lineno}" for step in steps)
+    log.error("%s: %s at %s", what, type(error).__name__, where)
+
+
 class Gate:
     def __init__(self, database_url: str) -> None:
         self._database_url = database_url
-        self._calls = Limit(60, seconds=60)
-        self._suggestions = Limit(20, seconds=3600)
+        self._calls = Limit(CALLS_A_MINUTE, seconds=60)
+        self._suggestions = Limit(SUGGESTIONS_AN_HOUR, seconds=3600)
         self._speed_rows = Limit(1, seconds=60)  # or the log itself could be flooded
-        # Postgres takes 100 connections by default, and the invoice page needs some too.
-        self._places = Semaphore(20)
+        self._places = Semaphore(MOST_CONNECTIONS)
+
+    async def answer(
+        self, person: Person, name: object, run_tool: Callable[[], Awaitable[Answer]]
+    ) -> Answer:
+        """What the tool answers, or Refused. Either way there is a row in the log."""
+        # Shielded, so that someone who hangs up halfway still has a row.
+        with CancelScope(shield=True):
+            answer = await self._answer(person, name, run_tool)
+        return answer
+
+    async def _answer(
+        self, person: Person, name: object, run_tool: Callable[[], Awaitable[Answer]]
+    ) -> Answer:
+        started = monotonic()
+        # An unknown name is input too, so it is not written down.
+        tool = name if isinstance(name, str) and name in TOOLS else "unknown"
+
+        def row(result: str, why: Why | None = None, call: Call | None = None) -> LogRow:
+            return LogRow(
+                person=person,
+                tool=tool,
+                result=result,
+                why=why,
+                rows=(call and call.rows) or 0,
+                documents=call.documents if call else [],
+                invoices=call.invoices if call else [],
+                took_ms=int((monotonic() - started) * 1000),
+            )
+
+        try:
+            self._check(person, name)
+            async with self._places:
+                return await self._in_a_transaction(
+                    person, run_tool, lambda call: row("answered", call=call)
+                )
+        except Refused as refusal:
+            if refusal.why is not Why.SPEED or not self._speed_rows.reached(person.id):
+                await self._write_alone(row("refused", refusal.why))
+            raise
+        except Exception as error:
+            _report(f"A call of {tool} failed", error)
+            await self._write_alone(row("failed", Why.ERROR))
+            raise Refused(Why.ERROR, FAILED) from None
+
+    def _check(self, person: Person, name: object) -> None:
+        if self._calls.reached(person.id):
+            raise Refused(
+                Why.SPEED, f"That is more than {CALLS_A_MINUTE} calls in a minute. Please wait."
+            )
+        if not isinstance(name, str):
+            raise Refused(Why.INPUT, "The name of the tool is missing.")
+        if name not in TOOLS:
+            raise Refused(Why.UNKNOWN_TOOL, "There is no such tool.")
+        if not allowed(person, name):
+            raise Refused(Why.JOB, "This tool is not for your job.")
+        if name == "suggest" and self._suggestions.reached(person.id):
+            raise Refused(
+                Why.SPEED,
+                f"That is more than {SUGGESTIONS_AN_HOUR} suggestions in an hour. Please wait.",
+            )
+
+    async def _in_a_transaction(
+        self,
+        person: Person,
+        run_tool: Callable[[], Awaitable[Answer]],
+        row: Callable[[Call], LogRow],
+    ) -> Answer:
+        # A new connection for each call takes a few milliseconds here. In return nothing of one
+        # person can be left for the next, and there is no pool to run and explain.
+        conn = await in_thread(connect, self._database_url)
+        try:
+            store = Store(conn)
+            await in_thread(store.see_as, person)
+            call = Call(person, store)
+            _call.set(call)
+            answer = await run_tool()
+            if call.rows is None:
+                raise LookupError("the tool did not say what it showed")
+            await in_thread(store.finish, row(call))
+            return answer
+        finally:
+            await in_thread(conn.close)  # what was not committed is taken back
+
+    async def _write_alone(self, row: LogRow) -> None:
+        """In a transaction of its own, because the one of the call was taken back."""
+
+        def write() -> None:
+            conn = connect(self._database_url)
+            try:
+                Store(conn).finish(row)
+            finally:
+                conn.close()
+
+        try:
+            async with self._places:
+                await in_thread(write)
+        except Exception as error:
+            _report("The log could not be written", error)
 
     async def middleware(
         self, ctx: ServerRequestContext[Any, Any], call_next: CallNext
     ) -> HandlerResult:
-        """The only function that knows this part of the toolkit, which may still change."""
-        if ctx.request_id is None or ctx.method not in ("tools/call", "tools/list"):
-            return await call_next(ctx)
+        """What the toolkit calls for every message. This way in may still change in the toolkit."""
+        if ctx.request_id is None:
+            return await call_next(ctx)  # a notice, such as "initialized", never runs a tool
+        if ctx.method in PASSED_ON:
+            answer = await call_next(ctx)
+            if isinstance(answer, dict) and "capabilities" in answer:
+                return answer | {"capabilities": {"tools": {}}}  # no more than we do below
+            return answer
+        if ctx.method not in ("tools/list", "tools/call"):
+            raise MCPError(METHOD_NOT_FOUND, "This server does not do that.")
 
         person = current_person()
         if ctx.method == "tools/list":
@@ -138,99 +264,8 @@ class Gate:
             return await self.answer(person, (ctx.params or {}).get("name"), run_tool)
         except Refused as refusal:
             content = [{"type": "text", "text": refusal.message}]
-            answer = {"content": content, "isError": True, "resultType": "complete"}
-            return serialize_server_result(ctx.method, ctx.protocol_version, answer)
-
-    async def answer(
-        self, person: Person, name: object, run_tool: Callable[[], Awaitable[Answer]]
-    ) -> Answer:
-        """What the tool answers, or Refused. Either way there is a row in the log."""
-        # Shielded, so that someone who hangs up halfway still has a row.
-        with CancelScope(shield=True):
-            answer = await self._answer(person, name, run_tool)
-        return answer
-
-    async def _answer(
-        self, person: Person, name: object, run_tool: Callable[[], Awaitable[Answer]]
-    ) -> Answer:
-        started = monotonic()
-        # An unknown name is input too, so it is not written down.
-        tool = name if isinstance(name, str) and name in TOOLS else "unknown"
-
-        def row(result: str, why: Why | None = None, call: Call | None = None) -> LogRow:
-            return LogRow(
-                person=person,
-                tool=tool,
-                result=result,
-                why=why,
-                rows=call.rows if call else 0,
-                documents=call.documents if call else [],
-                invoices=call.invoices if call else [],
-                took_ms=int((monotonic() - started) * 1000),
-            )
-
-        try:
-            self._check(person, name)
-            async with self._places:
-                return await self._in_a_transaction(
-                    person, run_tool, lambda call: row("answered", call=call)
-                )
-        except Refused as refusal:
-            if refusal.why is not Why.SPEED or not self._speed_rows.reached(person.id):
-                await self._write_alone(row("refused", refusal.why))
-            raise
-        except Exception as error:
-            _report("A call failed", error)
-            await self._write_alone(row("failed", Why.ERROR))
-            raise Refused(Why.ERROR, FAILED) from None
-
-    def _check(self, person: Person, name: object) -> None:
-        if self._calls.reached(person.id):
-            raise Refused(Why.SPEED, "That is more than 60 calls in a minute. Please wait.")
-        if not isinstance(name, str):
-            raise Refused(Why.INPUT, "The name of the tool is missing.")
-        if name not in TOOLS:
-            raise Refused(Why.UNKNOWN_TOOL, "There is no such tool.")
-        if not allowed(person, name):
-            raise Refused(Why.JOB, "This tool is not for your job.")
-        if name == "suggest" and self._suggestions.reached(person.id):
-            raise Refused(Why.SPEED, "That is more than 20 suggestions in an hour. Please wait.")
-
-    async def _in_a_transaction(
-        self,
-        person: Person,
-        run_tool: Callable[[], Awaitable[Answer]],
-        row: Callable[[Call], LogRow],
-    ) -> Answer:
-        # A new connection for each call takes a few milliseconds here. In return nothing of one
-        # person can be left for the next, and there is no pool to run and explain.
-        conn = await in_thread(connect, self._database_url)
-        try:
-            store = Store(conn)
-            await in_thread(store.see_as, person)
-            call = Call(person, store)
-            _call.set(call)
-            answer = await run_tool()
-            await in_thread(store.finish, row(call))
-            return answer
-        finally:
-            await in_thread(conn.close)  # what was not committed is taken back
-
-    async def _write_alone(self, row: LogRow) -> None:
-        """In a transaction of its own, because the one of the call was taken back."""
-
-        def write() -> None:
-            conn = connect(self._database_url)
-            try:
-                Store(conn).finish(row)
-            finally:
-                conn.close()
-
-        try:
-            async with self._places:
-                await in_thread(write)
-        except Exception as error:
-            _report("The log could not be written", error)
+            said = {"content": content, "isError": True, "resultType": "complete"}
+            return serialize_server_result(ctx.method, ctx.protocol_version, said)
 
 
 def watched(tool: Callable[..., Any]) -> Callable[..., Any]:
@@ -247,10 +282,3 @@ def watched(tool: Callable[..., Any]) -> Callable[..., Any]:
             raise ToolError from None  # anything else the toolkit prints, with its text
 
     return run
-
-
-def _report(what: str, error: Exception) -> None:
-    """The kind of error and where, on one line. Not its text, which can quote an invoice."""
-    steps = traceback.extract_tb(error.__traceback__)
-    where = " > ".join(f"{Path(step.filename).name}:{step.lineno}" for step in steps)
-    log.error("%s: %s at %s", what, type(error).__name__, where)

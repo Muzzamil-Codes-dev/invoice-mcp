@@ -19,18 +19,44 @@ VIEWS = {
     "invoice_lines",
     "shipments",
 }
-RIGHTS = """
-    SELECT format('%I.%I', nspname, relname), privilege_type, 'every column'
-    FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace,
-         aclexplode(relacl) WHERE grantee = 'invoice_assistant'::regrole
-    UNION ALL
-    SELECT format('%I.%I', nspname, relname), privilege_type, attname
+HELPERS = {
+    "may_see",
+    "may_see_prices",
+    "price",
+    "plain",
+    "holds_account",
+    "is_account",
+    "masked",
+    "carrier_text",
+}
+OURS = "nspname IN ('public', 'assistant', 'invoice_mcp')"
+# What the login can really do, however it came by it: as itself, through a role, or as everyone.
+RIGHTS = f"""
+    SELECT nspname || '.' || relname, privilege, attname
     FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
          JOIN pg_namespace ON pg_namespace.oid = relnamespace,
-         aclexplode(attacl) WHERE grantee = 'invoice_assistant'::regrole
+         unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS privilege
+    WHERE {OURS} AND relkind IN ('r', 'v') AND attnum > 0
+          AND has_column_privilege('{LOGIN}', attrelid, attnum, privilege)
     UNION ALL
-    SELECT nspname, privilege_type, ''
-    FROM pg_namespace, aclexplode(nspacl) WHERE grantee = 'invoice_assistant'::regrole
+    SELECT nspname || '.' || relname, privilege, ''
+    FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace,
+         unnest(ARRAY['DELETE', 'TRUNCATE', 'TRIGGER']) AS privilege
+    WHERE {OURS} AND relkind IN ('r', 'v')
+          AND has_table_privilege('{LOGIN}', pg_class.oid, privilege)
+    UNION ALL
+    SELECT nspname || '.' || relname, privilege, ''
+    FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace,
+         unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) AS privilege
+    WHERE {OURS} AND CASE WHEN relkind = 'S'
+                          THEN has_sequence_privilege('{LOGIN}', pg_class.oid, privilege) END
+    UNION ALL
+    SELECT nspname || '.' || proname, 'EXECUTE', ''
+    FROM pg_proc JOIN pg_namespace ON pg_namespace.oid = pronamespace
+    WHERE {OURS} AND has_function_privilege('{LOGIN}', pg_proc.oid, 'EXECUTE')
+    UNION ALL
+    SELECT nspname, privilege, '' FROM pg_namespace, unnest(ARRAY['USAGE', 'CREATE']) AS privilege
+    WHERE {OURS} AND has_schema_privilege('{LOGIN}', nspname, privilege)
 """
 
 
@@ -41,23 +67,28 @@ def login(login_url: str) -> Iterator[Connection]:
 
 
 def rights(owner: Connection) -> set[tuple[str, ...]]:
-    return set(owner.execute(RIGHTS).fetchall())
+    return set(owner.execute(RIGHTS.encode()).fetchall())
 
 
-def expected_rights() -> set[tuple[str, ...]]:
+def expected_rights(owner: Connection) -> set[tuple[str, ...]]:
     suggestion = ["document_id", "action", "why", "person_id", "person_name"]
     row = ["person_id", "person_name", "job", "client", "tool", "result", "why", "rows"]
     row += ["documents", "invoices", "took_ms"]
+    columns = owner.execute(
+        """SELECT relname, attname FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
+           WHERE relnamespace = 'assistant'::regnamespace AND attnum > 0"""
+    ).fetchall()
     return (
         {("assistant", "USAGE", ""), ("invoice_mcp", "USAGE", "")}
-        | {(f"assistant.{view}", "SELECT", "every column") for view in VIEWS}
+        | {(f"assistant.{view}", "SELECT", name) for view, name in columns if view in VIEWS}
         | {("assistant.suggestions", "INSERT", column) for column in suggestion}
         | {("invoice_mcp.log", "INSERT", column) for column in row}
+        | {(f"assistant.{helper}", "EXECUTE", "") for helper in HELPERS}
     )
 
 
 def test_the_login_has_these_rights_and_no_others(owner: Connection, login_url: str) -> None:
-    assert rights(owner) == expected_rights()
+    assert rights(owner) == expected_rights(owner)
 
 
 def test_the_login_reads_the_views(login: Connection) -> None:
@@ -142,14 +173,15 @@ def test_a_second_setup_changes_nothing(owner: Connection, login_url: str) -> No
         " ('1b2c', 'Ada Lind', 'accounts', 'demo', 'who_am_i', 'answered', 0, '{}', '{}', 3)"
     )
     setup(owner, PASSWORD)
-    assert rights(owner) == expected_rights()
+    assert rights(owner) == expected_rights(owner)
     assert owner.execute("SELECT count(*) FROM invoice_mcp.log").fetchone() == (1,)
 
 
 def test_a_login_that_could_do_more_is_brought_back(owner: Connection, login_url: str) -> None:
     owner.execute(
         f"""
-        ALTER ROLE {LOGIN} CREATEDB CREATEROLE BYPASSRLS;
+        ALTER ROLE {LOGIN} SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS
+            VALID UNTIL '2020-01-01' CONNECTION LIMIT 0;
         ALTER ROLE {LOGIN} SET assistant.carriers = '*';
         ALTER ROLE {LOGIN} IN DATABASE invoice_mcp_test SET assistant.prices = 'yes';
         GRANT pg_read_all_data TO {LOGIN};
@@ -157,29 +189,60 @@ def test_a_login_that_could_do_more_is_brought_back(owner: Connection, login_url
         GRANT ALL ON ALL TABLES IN SCHEMA public, assistant, invoice_mcp TO {LOGIN};
         GRANT UPDATE (bank_account) ON public.invoices TO {LOGIN};
         ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO {LOGIN};
-        ALTER TABLE public.invoices OWNER TO {LOGIN};
     """.encode()
     )
     setup(owner, PASSWORD)
 
-    assert rights(owner) == expected_rights()
+    assert rights(owner) == expected_rights(owner)
     role = owner.execute(
-        """SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolcanlogin
+        """SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolcanlogin,
+                  rolconnlimit, rolvaliduntil = 'infinity'
            FROM pg_roles WHERE rolname = %s""",
         (LOGIN,),
     ).fetchone()
-    assert role == (False, False, False, False, False, True)
+    assert role == (False, False, False, False, False, True, -1, True)
     for left in (
         "SELECT 1 FROM pg_auth_members WHERE member = 'invoice_assistant'::regrole",
         "SELECT 1 FROM pg_default_acl",
         "SELECT 1 FROM pg_db_role_setting WHERE setrole = 'invoice_assistant'::regrole",
-        "SELECT 1 FROM pg_class WHERE relowner = 'invoice_assistant'::regrole",
     ):
         assert owner.execute(left.encode()).fetchall() == []
     can = "SELECT has_database_privilege(%s, current_database(), 'TEMPORARY')"
     assert owner.execute(can, (LOGIN,)).fetchone() == (False,)
-    # What it owned is still there, with another owner.
-    assert owner.execute("SELECT count(*) FROM public.invoices").fetchone() == (0,)
+
+
+def test_rights_that_everyone_had_are_taken_back(owner: Connection, login_url: str) -> None:
+    owner.execute(b"""
+        GRANT ALL ON SCHEMA public, assistant, invoice_mcp TO PUBLIC;
+        GRANT ALL ON ALL TABLES IN SCHEMA public, assistant, invoice_mcp TO PUBLIC;
+        GRANT ALL ON ALL SEQUENCES IN SCHEMA public, assistant, invoice_mcp TO PUBLIC;
+        GRANT UPDATE (bank_account) ON public.invoices TO PUBLIC;
+        CREATE FUNCTION public.accounts() RETURNS SETOF text SECURITY DEFINER
+            BEGIN ATOMIC SELECT bank_account FROM public.carriers; END;
+        CREATE FUNCTION assistant.accounts() RETURNS SETOF text SECURITY DEFINER
+            BEGIN ATOMIC SELECT bank_account FROM public.carriers; END;
+    """)
+    setup(owner, PASSWORD)
+    assert rights(owner) == expected_rights(owner)
+
+
+def test_a_login_that_owns_something_is_not_changed(owner: Connection, login_url: str) -> None:
+    """Whatever it owned would do what it does with the rights of its next owner."""
+    owner.execute(
+        f"""
+        CREATE FUNCTION public.accounts() RETURNS SETOF text SECURITY DEFINER
+            BEGIN ATOMIC SELECT bank_account FROM public.carriers; END;
+        ALTER FUNCTION public.accounts OWNER TO {LOGIN};
+        GRANT SELECT ON public.shipments TO {LOGIN};
+    """.encode()
+    )
+    before = rights(owner)
+    with pytest.raises(ValueError, match=r"owns function (public\.)?accounts\(\)"):
+        setup(owner, PASSWORD)
+    assert rights(owner) == before
+    owner.execute("DROP FUNCTION public.accounts")
+    setup(owner, PASSWORD)
+    assert rights(owner) == expected_rights(owner)
 
 
 def test_postgres_only_gets_a_scrambled_password(owner: Connection, login_url: str) -> None:

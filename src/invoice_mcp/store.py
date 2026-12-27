@@ -8,16 +8,23 @@ import psycopg
 from invoice_intake.store import Connection
 
 from invoice_mcp.people import Person, may_see_prices
+from invoice_mcp.setup import LOGIN
 
-DEFAULT_URL = "postgresql://invoice_assistant@localhost/invoice_intake"
+DEFAULT_URL = f"postgresql://{LOGIN}@localhost/invoice_intake"
 LONGEST_WAIT = 5  # seconds for a connection
 LONGEST_QUESTION = 10  # seconds for one statement
 
 
 def connect(url: str) -> Connection:
-    """Not in autocommit, so the first statement opens a transaction."""
+    """As our own login and no other. With the owner's address everything would work too, but
+    without the limits. Not in autocommit, so the first statement opens a transaction."""
     options = f"-c statement_timeout={int(LONGEST_QUESTION * 1000)}"
-    return psycopg.connect(url, connect_timeout=LONGEST_WAIT, options=options)
+    conn = psycopg.connect(url, connect_timeout=LONGEST_WAIT, options=options)
+    who = conn.execute("SELECT session_user").fetchone()
+    if who != (LOGIN,):
+        conn.close()
+        raise ValueError(f"INVOICE_MCP_DATABASE_URL has to sign in as {LOGIN}, and it does not.")
+    return conn
 
 
 @dataclass(frozen=True)
@@ -26,7 +33,7 @@ class LogRow:
     tool: str
     result: str  # answered, refused or failed
     why: str | None
-    rows: int
+    rows: int  # how many invoices, documents or groups the answer holds
     documents: list[int]
     invoices: list[int]
     took_ms: int

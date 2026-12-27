@@ -14,6 +14,7 @@ from invoice_mcp.passes import ADDRESS, HOST, PORT
 from invoice_mcp.server import create_app
 from invoice_mcp.setup import setup
 from invoice_mcp.store import DEFAULT_URL, newest_log_rows
+from invoice_mcp.store import connect as connect_as_login
 
 DEFAULT_OWNER_URL = "postgresql://localhost/invoice_intake"
 SHOWN = 50  # rows of the log
@@ -25,29 +26,37 @@ def main(arguments: list[str] | None = None) -> int:
     commands.add_parser("setup", help="make the login and the log, as the owner of the database")
     commands.add_parser("serve", help="answer assistants on this computer")
     commands.add_parser("log", help=f"show the newest {SHOWN} calls, as the owner of the database")
-    options = parser.parse_args(arguments)
-    if options.command == "serve":
-        return _serve()
-
-    # The most precise ones first, because each of them is also a ProgrammingError.
+    command = parser.parse_args(arguments).command
     try:
-        return _setup() if options.command == "setup" else _log()
-    except psycopg.errors.InsufficientPrivilege:
-        problem = "INVOICE_MCP_OWNER_URL has to be the owner of the database and an administrator."
-    except (psycopg.errors.UndefinedTable, psycopg.errors.InvalidSchemaName):
-        problem = (
-            "The invoice database is not up to date. Run invoice-intake setup-demo first."
-            if options.command == "setup"
-            else "There is no log yet. Run setup first."
-        )
-    except psycopg.OperationalError:
-        problem = "Could not open the Postgres database. Is Postgres running?"
-    except psycopg.ProgrammingError:
-        problem = "INVOICE_MCP_OWNER_URL is not a Postgres URL we can read."
+        return {"setup": _setup, "serve": _serve, "log": _log}[command]()
+    except psycopg.Error as error:
+        problem = _problem(error, command)
     except ValueError as error:
         problem = str(error)
-    print(problem, file=sys.stderr)
+    print(_printable(problem), file=sys.stderr)
     return 1
+
+
+def _problem(error: psycopg.Error, command: str) -> str:
+    """One sentence, without the text of the error, which can quote what it was about."""
+    address = "INVOICE_MCP_DATABASE_URL" if command == "serve" else "INVOICE_MCP_OWNER_URL"
+    # Without a state, the error comes from psycopg itself and not from Postgres.
+    if error.sqlstate is None and isinstance(error, psycopg.OperationalError):
+        return f"Could not open the database in {address}. Is Postgres running?"
+    if error.sqlstate is None and isinstance(error, psycopg.ProgrammingError):
+        return f"{address} is not a Postgres URL we can read."
+    if isinstance(error, psycopg.errors.InsufficientPrivilege):
+        return f"{address} has to be the owner of the database and an administrator."
+    missing = (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.InvalidSchemaName,
+    )
+    if isinstance(error, missing):
+        if command == "setup":
+            return "The invoice database is not up to date. Run invoice-intake setup-demo first."
+        return "There is no log yet. Run setup first."
+    return f"Postgres refused it ({type(error).__name__})."
 
 
 def _owner_url() -> str:
@@ -80,12 +89,18 @@ def _cell(value: Any) -> str:
         return ""
     if isinstance(value, list):
         return ", ".join(str(item) for item in value)
-    # A name could hold codes that control the terminal.
-    return "".join(letter if letter.isprintable() else "?" for letter in str(value))
+    return _printable(str(value))
+
+
+def _printable(text: str) -> str:
+    """A name could hold codes that control the terminal."""
+    return "".join(letter if letter.isprintable() else "?" for letter in text)
 
 
 def _serve() -> int:
-    app = create_app(database_url=os.environ.get("INVOICE_MCP_DATABASE_URL", DEFAULT_URL))
+    url = os.environ.get("INVOICE_MCP_DATABASE_URL", DEFAULT_URL)
+    connect_as_login(url).close()  # says now what is wrong with it, not at the first call
+    app = create_app(database_url=url)
     our_paths = {getattr(route, "path", None) for route in app.routes}
 
     def without_passes(record: logging.LogRecord) -> bool:

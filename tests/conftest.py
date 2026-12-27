@@ -19,6 +19,7 @@ from invoice_mcp.setup import LOGIN, setup
 
 TEST_URL = os.environ.get("INVOICE_MCP_TEST_URL", "postgresql://localhost/invoice_mcp_test")
 PASSWORD = "only-for-the-tests"
+NOBODY_HOME = "postgresql://invoice_assistant@127.0.0.1:9/invoice_mcp_test"
 
 KEY = generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = generate_private_key(public_exponent=65537, key_size=2048)
@@ -128,6 +129,11 @@ def owner() -> Iterator[Connection]:
         )
     create_database(TEST_URL)
     with connect(TEST_URL) as conn:
+        # A test that failed can leave a connection open, and this would wait for it forever.
+        conn.execute(
+            """SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+               WHERE datname = current_database() AND usename = 'invoice_assistant'"""
+        )
         conn.execute("DROP SCHEMA IF EXISTS invoice_mcp CASCADE")
         conn.execute("DROP SCHEMA IF EXISTS assistant CASCADE")
         conn.execute("DROP SCHEMA public CASCADE")

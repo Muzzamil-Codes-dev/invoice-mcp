@@ -1,5 +1,7 @@
+import socket
 from collections.abc import Iterator
 from decimal import Decimal
+from threading import Timer
 
 import psycopg
 import pytest
@@ -9,6 +11,7 @@ from invoice_intake.store import Store as Invoices
 from invoice_mcp import store
 from invoice_mcp.people import Job, Person
 from invoice_mcp.store import LogRow, Store, connect, newest_log_rows
+from tests.conftest import TEST_URL
 
 OLU = Person("0", "Olu Hart", Job.OPERATIONS, None, "demo")
 MINA = Person("1", "Mina Berg", Job.MANAGER, frozenset({"harbour-line"}), "demo")
@@ -103,3 +106,21 @@ def test_a_question_that_takes_too_long_is_stopped(
     monkeypatch.setattr(store, "LONGEST_QUESTION", 0.05)
     with connect(login_url) as conn, pytest.raises(psycopg.errors.QueryCanceled):
         conn.execute("SELECT pg_sleep(5)")
+
+
+def test_only_the_login_itself_is_let_in(owner: Connection, login_url: str) -> None:
+    """With another login everything would work, and the limits of ours would be gone."""
+    with pytest.raises(ValueError, match="INVOICE_MCP_DATABASE_URL .* invoice_assistant"):
+        connect(TEST_URL)
+
+
+def test_a_postgres_that_does_not_answer_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "LONGEST_WAIT", 2)  # Postgres takes no less
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        # Hangs up in the end, or without our limit this test would wait forever.
+        hangs_up = Timer(4, lambda: silent.accept()[0].close())
+        hangs_up.start()
+        url = f"postgresql://invoice_assistant@127.0.0.1:{silent.getsockname()[1]}/x"
+        with pytest.raises(psycopg.errors.ConnectionTimeout):
+            connect(url)
+        hangs_up.cancel()

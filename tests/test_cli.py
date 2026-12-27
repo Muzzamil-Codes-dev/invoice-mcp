@@ -11,13 +11,18 @@ from invoice_mcp import cli
 from invoice_mcp.people import Job, Person
 from invoice_mcp.server import create_app
 from invoice_mcp.store import LogRow, Store, connect
-from tests.conftest import PASSWORD, TEST_URL
+from tests.conftest import NOBODY_HOME, PASSWORD, TEST_URL
 
 METADATA = "/.well-known/oauth-protected-resource/mcp"
 
 
+@pytest.fixture
+def as_login(login_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INVOICE_MCP_DATABASE_URL", login_url)
+
+
 def test_serve_listens_on_this_computer_only(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    as_login: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     started: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.update(options))
@@ -41,6 +46,7 @@ def test_serve_listens_on_this_computer_only(
     ],
 )
 def test_a_pass_in_the_address_does_not_reach_the_output(
+    as_login: None,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     asked: str,
@@ -69,7 +75,7 @@ def test_a_pass_in_the_address_does_not_reach_the_output(
         assert f'"GET {written} HTTP/1.1" ' in output
 
 
-def test_websockets_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_websockets_are_off(as_login: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Their lines in the output do not go through our filter, and nothing here uses them."""
     started: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.update(options))
@@ -77,13 +83,38 @@ def test_websockets_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
     assert started["ws"] == "none"
 
 
-def test_serve_uses_the_address_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_serve_uses_the_address_it_is_given(
+    as_login: None, login_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     given: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **options: None)
     monkeypatch.setattr(cli, "create_app", lambda **options: given.update(options) or create_app())
-    monkeypatch.setenv("INVOICE_MCP_DATABASE_URL", "postgresql://invoice_assistant@db/invoices")
     assert cli.main(["serve"]) == 0
-    assert given == {"database_url": "postgresql://invoice_assistant@db/invoices"}
+    assert given == {"database_url": login_url}
+
+
+@pytest.mark.parametrize(
+    ("url", "said"),
+    [
+        (TEST_URL, "INVOICE_MCP_DATABASE_URL has to sign in as invoice_assistant"),
+        (NOBODY_HOME, "Is Postgres running"),
+        ("planted words", "INVOICE_MCP_DATABASE_URL is not a Postgres URL"),
+    ],
+    ids=["another login", "Postgres is off", "no address"],
+)
+def test_serve_does_not_start_with_the_wrong_address(
+    login_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    url: str,
+    said: str,
+) -> None:
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: pytest.fail("it started"))
+    monkeypatch.setenv("INVOICE_MCP_DATABASE_URL", url)
+    assert cli.main(["serve"]) == 1
+    problem = capsys.readouterr().err
+    assert said in problem and "planted" not in problem
+    assert len(problem.splitlines()) == 1
 
 
 @pytest.fixture
@@ -158,3 +189,14 @@ def test_setup_needs_the_tables_of_invoice_intake(
     owner.execute("DROP SCHEMA assistant CASCADE")
     assert cli.main(["setup"]) == 1
     assert "invoice-intake setup-demo" in capsys.readouterr().err
+
+
+def test_any_other_error_of_postgres_is_one_sentence_too(
+    as_owner: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(conn: Connection, password: str) -> None:
+        conn.execute("SELECT 'planted'::int")
+
+    monkeypatch.setattr(cli, "setup", broken)
+    assert cli.main(["setup"]) == 1
+    assert capsys.readouterr().err == "Postgres refused it (InvalidTextRepresentation).\n"
