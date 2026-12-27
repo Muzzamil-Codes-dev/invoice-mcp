@@ -4,12 +4,16 @@ import asyncio
 import logging
 
 import jwt
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
 from invoice_mcp.people import Person, person_from
 
 ISSUER = "http://localhost:8030/realms/northgate"
-ADDRESS = "http://127.0.0.1:8020/mcp"  # this server, as it is written in a pass meant for it
+HOST = "127.0.0.1"  # this computer only
+PORT = 8020
+# This server, as it is written in a pass meant for it. Also in keycloak/northgate.json.
+ADDRESS = f"http://{HOST}:{PORT}/mcp"
 SCOPE = "invoices"
 
 log = logging.getLogger(__name__)
@@ -60,3 +64,10 @@ class PassChecker(TokenVerifier):
             claims=claims,
             person=person,
         )
+
+
+def current_person() -> Person:
+    checked = get_access_token()
+    if not isinstance(checked, Pass):
+        raise RuntimeError("a tool was called without a checked pass")
+    return checked.person

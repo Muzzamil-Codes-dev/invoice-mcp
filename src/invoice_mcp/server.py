@@ -2,18 +2,13 @@
 
 from typing import Any
 
-from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
-from invoice_mcp.passes import ADDRESS, ISSUER, SCOPE, Pass, PassChecker
-from invoice_mcp.people import Person
-
-HOST = "127.0.0.1"  # this computer only
-PORT = 8020
+from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, SCOPE, PassChecker, current_person
 
 
 def create_app(issuer: str = ISSUER, keys_url: str | None = None) -> Starlette:
@@ -38,13 +33,6 @@ def create_app(issuer: str = ISSUER, keys_url: str | None = None) -> Starlette:
             allowed_hosts=[f"{HOST}:{PORT}"], allowed_origins=[]
         ),
     )
-
-
-def current_person() -> Person:
-    checked = get_access_token()
-    if not isinstance(checked, Pass):
-        raise RuntimeError("a tool was called without a checked pass")
-    return checked.person
 
 
 def who_am_i() -> dict[str, Any]:

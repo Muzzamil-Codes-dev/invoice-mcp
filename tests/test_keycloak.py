@@ -24,8 +24,8 @@ import pytest
 import uvicorn
 
 from demo.ask import ask, browser_sign_in
-from invoice_mcp.passes import ADDRESS, ISSUER, Pass, PassChecker
-from invoice_mcp.server import HOST, PORT, create_app
+from invoice_mcp.passes import ADDRESS, HOST, ISSUER, PORT, Pass, PassChecker
+from invoice_mcp.server import create_app
 
 pytestmark = pytest.mark.keycloak
 

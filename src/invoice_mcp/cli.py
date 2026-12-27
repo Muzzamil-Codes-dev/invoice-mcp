@@ -4,8 +4,8 @@ import argparse
 
 import uvicorn
 
-from invoice_mcp.passes import ADDRESS
-from invoice_mcp.server import HOST, PORT, create_app
+from invoice_mcp.passes import ADDRESS, HOST, PORT
+from invoice_mcp.server import create_app
 
 
 def main(arguments: list[str] | None = None) -> int:

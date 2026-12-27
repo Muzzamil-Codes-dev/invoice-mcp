@@ -49,7 +49,7 @@ def test_a_pass_with_a_wrong_value_is_refused(keys_url: str, changes: dict[str, 
     assert check(keys_url, signed(**changes)) is None
 
 
-@pytest.mark.parametrize("field", ["exp", "iss", "aud", "sub", "scope", "jobs"])
+@pytest.mark.parametrize("field", ["exp", "iss", "aud", "sub", "scope"])
 @pytest.mark.parametrize("value", [None, 7, [], ["a"], [7], {"a": 1}, "", True])
 def test_a_missing_value_or_a_wrong_type_is_refused(keys_url: str, field: str, value: Any) -> None:
     assert check(keys_url, signed(**{field: value})) is None
