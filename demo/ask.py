@@ -7,10 +7,17 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
-from mcp import Client
-from mcp.client.oauth import BrowserAuth, OAuthError, RegisteredClient, ServerSettings
+from mcp import Client, MCPError
+from mcp.client.oauth import (
+    BrowserAuth,
+    OAuthError,
+    OAuthUnavailableError,
+    RegisteredClient,
+    ServerSettings,
+)
 from mcp.client.streamable_http import streamable_http_client
 
 from invoice_mcp.passes import ADDRESS, ISSUER
@@ -35,10 +42,12 @@ def browser_sign_in(open_url: Callable[[str], Awaitable[object]] | None = None) 
 
 async def ask(sign_in: BrowserAuth) -> dict[str, Any]:
     async with httpx2.AsyncClient(auth=sign_in, timeout=30) as http:
-        async with Client(streamable_http_client(ADDRESS, http_client=http)) as client:
-            result = await client.call_tool("who_am_i", {})
-        # Signs out again, so that the next question can come from someone else.
-        await sign_in.for_server(ADDRESS).delete_tokens()
+        try:
+            async with Client(streamable_http_client(ADDRESS, http_client=http)) as client:
+                result = await client.call_tool("who_am_i", {})
+        finally:
+            # Signs out again, so that the next question can come from someone else.
+            await sign_in.for_server(ADDRESS).delete_tokens()
     if result.is_error or result.structured_content is None:
         raise RuntimeError("The server did not say who this is.")
     answer: dict[str, Any] = result.structured_content
@@ -48,16 +57,30 @@ async def ask(sign_in: BrowserAuth) -> dict[str, Any]:
 def main() -> int:
     try:
         answer = asyncio.run(ask(browser_sign_in()))
-    except* httpx2.TransportError:  # with a star, because the toolkit can put it in a group
+    # With a star, because the toolkit can put an error in a group.
+    except* httpx2.TransportError:
         problem = "Could not connect to the server. Is it running?"
-    except* OAuthError:
-        problem = "The sign-in did not work. Is Keycloak running?"
+    except* OAuthError as errors:
+        problem = _sign_in_problem(errors)
+    except* (MCPError, RuntimeError):
+        problem = "The server could not answer. Its own output may say why."
+    except* KeyboardInterrupt:
+        problem = "Stopped."
     else:
         for name, value in answer.items():
             print(f"{name}: {value}")
         return 0
     print(problem, file=sys.stderr)
     return 1
+
+
+def _sign_in_problem(errors: ExceptionGroup[OAuthError]) -> str:
+    if errors.subgroup(lambda error: getattr(error, "reason", "") == "port_unavailable"):
+        port = urlsplit(RETURN_ADDRESS).port
+        return f"Port {port} is in use, and the sign-in needs it. Is another demo still waiting?"
+    if errors.subgroup(OAuthUnavailableError):
+        return "Could not sign in. Is Keycloak running?"
+    return "The sign-in was not finished. Please try again."
 
 
 if __name__ == "__main__":
