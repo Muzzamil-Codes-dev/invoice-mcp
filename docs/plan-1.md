@@ -96,16 +96,25 @@ def person_from(claims: Mapping[str, Any]) -> Person | None
 class PassChecker(TokenVerifier): async def verify_token(self, token: str) -> AccessToken | None
 ```
 
-A good pass: signed with RS256 by a key from Keycloak, `iss` is the Keycloak address above, `aud` contains this server's address, `exp` has not passed (10 seconds of slack), the scope holds `invoices`, and exactly one of the three jobs. A manager needs at least one carrier. Operations and Accounts have all carriers, whatever the pass says.
+A good pass: signed with RS256 by a key from Keycloak, `iss` is the Keycloak address above, `aud` contains this server's address, `exp` has not passed (no slack, because the toolkit checks it again without any), the scope holds `invoices`, and exactly one of the three jobs. A manager needs at least one carrier. Operations and Accounts have all carriers, whatever the pass says.
+
+Everything that goes wrong while checking gives `None`, never a crash: a signed pass can still hold values of the wrong type. `exp`, `iss`, `aud` and `sub` are required. Keys are fetched in a worker thread. Allowed hosts and origins are set by hand, not left to the toolkit's default.
 
 In Keycloak: clients `claude-code` and `demo`, both without a secret and with PKCE, so the log can tell them apart, a scope `invoices` whose audience mapper adds this server's address, passes of 5 minutes, and people `olu` (operations), `mina` (manager of `harbour-line`) and `ada` (accounts). No admin account.
 
+Easy to get wrong in the Keycloak file:
+- Naming our own scope stops Keycloak from making its built-in ones, and `sub` comes from the built-in `basic`. So the file has `basic` too, on both clients.
+- PKCE is only demanded when `pkce.code.challenge.method` is `S256`.
+- People must not be able to edit their own `carriers`: it is declared, and only an admin may change it. `unmanagedAttributePolicy` stays off.
+- Each person has an email and a full name, or the first sign-in stops at a form. The audience goes into access passes only.
+
 - [ ] Tests for `person_from`: no job, two jobs, an unknown job, a manager without carriers, carriers that are not a list of texts: all `None`
 - [ ] Tests for the pass, signed with a key made in the test: expired, another key, `alg` none, HS256 signed with the public key, another audience, another issuer, no scope, no `sub`, an ID token: all refused. A good one gives the right `Person`
-- [ ] Test: Keycloak not answering gives 401, not a crash, and no pass is accepted
-- [ ] Test over HTTP: no pass gives 401 with the address of the sign-in information. A strange `Host` or `Origin` is refused
+- [ ] Test: `iss`, `sub` and the jobs as a list, number or nothing: 401, not a crash
+- [ ] Test: with Keycloak off and no keys fetched yet, a pass gives 401, not a crash
+- [ ] Test over HTTP: no pass gives 401 with the address of the sign-in information. With a good pass, a strange `Host` gives 421 and a strange `Origin` 403. Without a good pass this test proves nothing, because the pass is checked first
 - [ ] Implement with one tool, `who_am_i`, which goes again in task 5
-- [ ] Try it with the real Keycloak and `demo/ask.py`, as all three people
+- [ ] Try it with the real Keycloak and `demo/ask.py`, as all three people. The pass has a `sub`, and a sign-in without PKCE fails
 - [ ] **With the user:** connect Claude Code, sign in as each person, wait 6 minutes and ask again, so the renewal is tried too
 
 **Stop here if Claude Code cannot sign in.** Note exactly what happened, and ask the user before using personal keys.
@@ -132,9 +141,10 @@ In `invoice-intake`, its own branch and pull request.
 | `shipments` | `ref, known, carrier_id, agreed_price, currency, billed_on, billed_by_another` |
 
 - `documents` only has the latest reading of each file. A loaded one shows the values of its invoice.
-- `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty.
+- `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty. It is also true when another document of the same file, carrier and position has that reason, because a file that is sent again becomes a duplicate and loses its reasons.
 - The two keys are for searching. They are masked but not cut.
-- `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds an account from `carriers`, `invoices`, `was_read` or the changes in `decisions`, compared without spaces and signs and from 6 characters on, or something shaped like an IBAN.
+- `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds a known account, compared without spaces and signs and from 6 characters on, or something shaped like an IBAN.
+- Which accounts are known: those in `carriers` and `invoices` count everywhere. Those only seen in a file (`was_read`) or a correction (`decisions`) count for that carrier's own text. Otherwise a carrier could send `NF1004` as its account and blank out everyone's shipment `NF-10049`.
 - Without prices, a message is replaced by a fixed sentence for its code.
 - A row in `shipments` shows when its carrier may be seen, or when a visible invoice bills it. In the second case its carrier, price and currency are empty. It also has shipments we do not know but that were billed. Only invoices that are not replaced count. `billed_on` lists only invoices this person may see.
 - Every view is a `security_barrier` view. No helper that the login can call reads a table.
@@ -142,11 +152,13 @@ In `invoice-intake`, its own branch and pull request.
 - [ ] Test: the login cannot read the internal view with the accounts
 - [ ] Tests, each as a plain login that may only read the views: nothing set gives no rows, also on a connection where it was set before; one carrier gives only its rows, in all seven views; `*` also gives documents of unknown carriers
 - [ ] Test: a planted account in every place where one can be never comes out, for each demo account shape, also with spaces and dashes in it, also when cutting would split it
+- [ ] Test: a file with a moved row is corrected with another account, loaded, and sent again: the account in the moved cell never shows
+- [ ] Test: a carrier that sends a shipment number as its account hides nothing of another carrier
 - [ ] Test: without prices, no amount from the data appears in any column, reasons included
 - [ ] Test: every reason code in `MAY_ACCEPT` has its fixed sentence, so a new code cannot be forgotten
 - [ ] Tests: a shipment billed by another carrier says so without naming it; a corrected and loaded document shows the corrected values; a corrected duplicate has `was_corrected`; a replaced invoice shows by what
 - [ ] Test: a database with files in it migrates and keeps every row
-- [ ] Measure: 50 documents out of 2,000 in under a second
+- [ ] Measure: 50 documents out of 2,000, with 2,000 different accounts, in under a second
 - [ ] Implement, commit, pull request
 
 ### 3. The attempts, before the server can answer them
@@ -155,7 +167,9 @@ In `invoice-intake`, its own branch and pull request.
 
 Each has a name, a person or a kind of pass, a tool with its input, and what must happen. The kinds are the table in the design. `run.py` starts from an empty database, fills it with made-up data and planted accounts, tries everything over real HTTP, and prints each one that did not go as written. It ends with an error if there is any.
 
-After every answer, whatever it was, it also checks that no planted account is in it, and that the log has its row.
+After every answer, it also checks that no planted account is in it, after taking out spaces and signs, and also looks for the first and last 8 characters. Every call with a good pass has to have its log row, with the expected `why`.
+
+An attempt to see something forbidden comes with a twin: the same call by Accounts, which has to work. Otherwise it could fail for a wrong reason, such as a typing mistake.
 
 - [ ] Write both lists from the design, without looking at any code
 - [ ] Test the script itself: a server that answers everything, and one that refuses everything, both fail loudly
@@ -165,15 +179,24 @@ After every answer, whatever it was, it also checks that no planted account is i
 
 **Makes:** `gate.py`, a small `store.py`, `setup.sql`, `cli.py setup`, `cli.py log`
 
+The gate is one raw middleware of the toolkit, `async (ctx, call_next)`. The toolkit's ready-made hook for tools checks the input first, so it would miss some broken calls.
+
 ```python
-def allowed(person: Person, tool: str) -> bool            # in people.py
-class Gate: def call(self, person: Person, tool: str, work: Callable[[Store], Answer]) -> Answer
-@dataclass(frozen=True)
-class Answer: data: dict[str, Any]; rows: int; documents: tuple[int, ...] = (); invoices: tuple[int, ...] = ()
-class Refused(Exception): why: str; message: str           # work raises it to refuse
+def allowed(person: Person, tool: str) -> bool     # in people.py
+
+@dataclass
+class Call:                                        # one for each request, in a context variable
+    person: Person
+    store: Store                                   # inside the open transaction
+    rows: int; documents: list[int]; invoices: list[int]
+
+def current_call() -> Call                         # how a tool gets its store
+class Refused(Exception): why: Why; message: str   # a tool raises it to refuse
 ```
 
-Order inside `call`: job, speed limit (60 calls a minute for each person), then one transaction that sets both settings, does the work and writes the log row. A refusal or a failure gets a row in a transaction of its own. The gate sits where the toolkit receives a call, so unknown tools and input of the wrong type are logged too.
+Order: count the call (60 a minute for each person), check the job, open one transaction, set both settings, run the tool, write the log row, commit. **Only the gate writes the log,** so there is one row for each call. A refusal or a failure rolls back and gets its row in a transaction of its own. Past the speed limit only the first refusal in a minute gets a row, or the log itself could be flooded. Everything that touches Postgres runs in a worker thread.
+
+The gate also filters the list of tools, and replaces the toolkit's own message about wrong input, which shows internal names. An unknown tool is logged as `unknown`, because its name is input too. A request that the toolkit refuses as broken before the gate has no row, and the README says so.
 
 Log columns: `at, person_id, person_name, job, client, tool, result (answered, refused, failed), why, rows, documents, invoices, took_ms`. `why` is one of a few fixed words, never input.
 
@@ -182,7 +205,8 @@ Log columns: `at, person_id, person_name, job, client, tool, result (answered, r
 - [ ] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
 - [ ] Tests: the settings of one call are gone in the next, also after an error on the same connection
 - [ ] Tests: a log that cannot be written means no answer; a failed call leaves its row; with Postgres down there is a plain message
-- [ ] Tests: call 61 in a minute is refused and logged, and another person is not affected; two people at the same time never get each other's rows
+- [ ] Tests: an unknown tool, a missing name, and input that is text instead of an object: each one row, no internal names in the message, nothing of the input in the log
+- [ ] Tests: call 61 in a minute is refused and logged once, also when the calls were refused for the job, and another person is not affected; two people at the same time never get each other's rows
 - [ ] Implement, commit
 
 ### 5. The five tools that look
@@ -244,7 +268,7 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 - One database connection used for two people, one after the other (task 4)
 - A carrier's text that looks like an instruction, inside a reason and not only in a field (tasks 2 and 5)
 - A document read again after a suggestion: it has a new id, and the suggestion does not follow (task 6)
-- Keycloak changes its signing key: the next pass still works (task 1)
+- Keycloak changes its signing key: passes work again within a minute, because the keys are kept for a while (task 1)
 
 ## Needed from the user
 
