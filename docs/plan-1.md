@@ -141,9 +141,10 @@ In `invoice-intake`, its own branch and pull request.
 | `shipments` | `ref, known, carrier_id, agreed_price, currency, billed_on, billed_by_another` |
 
 - `documents` only has the latest reading of each file. A loaded one shows the values of its invoice.
-- `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty. It is also true when another document of the same file, carrier and position has that reason, because a file that is sent again becomes a duplicate and loses its reasons.
-- The two keys are for searching. They are masked but not cut.
-- `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds a known account, compared without spaces and signs and from 6 characters on, or something shaped like an IBAN.
+- `values_hidden` is true when the document is not loaded and a reason has the field `columns`, which means the values have moved. Then number, amounts and lines are empty. `invoice-intake` itself no longer keeps the number of such a row, so nothing of it is left when the file is sent again.
+- The two keys and `shipments.ref` are masked but not cut, because a cut one would no longer be found. Task 5 cuts `ref` when it shows it.
+- `price_differs` is not masked: it holds only our words and amounts, and "Line 12 charges" looks like an IBAN.
+- `carrier_text(text, longest, accounts)` masks and then cuts. It reads no tables: each view hands it the known accounts, gathered once from an internal view that the login may not read. Otherwise the login could call it with guesses and find an account. It is used for numbers, shipments, file names, currencies, unknown carrier ids (60 characters) and messages (300). It masks a text that holds a known account, compared without spaces and signs, from 8 characters on and with a digit in it, or something shaped like an IBAN.
 - Which accounts are known: those in `carriers` and `invoices` count everywhere. Those only seen in a file (`was_read`) or a correction (`decisions`) count for that carrier's own text. Otherwise a carrier could send `NF1004` as its account and blank out everyone's shipment `NF-10049`.
 - Without prices, a message is replaced by a fixed sentence for its code.
 - A row in `shipments` shows when its carrier may be seen, or when a visible invoice bills it. In the second case its carrier, price and currency are empty. It also has shipments we do not know but that were billed. Only invoices that are not replaced count. `billed_on` lists only invoices this person may see.
@@ -200,7 +201,7 @@ The gate also filters the list of tools, and replaces the toolkit's own message 
 
 Log columns: `at, person_id, person_name, job, client, tool, result (answered, refused, failed), why, rows, documents, invoices, took_ms`. `why` is one of a few fixed words, never input.
 
-`setup` needs an owner's connection. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add suggestions and add log rows, and takes the right to make temporary objects in this database from everyone but its owner, because Postgres gives that right to all logins. Running it twice changes nothing.
+`setup` needs an owner's connection. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add log rows, and add suggestions with only `document_id, action, why, person_id, person_name`, so it cannot choose their number or date, and takes the right to make temporary objects in this database from everyone but its owner, because Postgres gives that right to all logins. Running it twice changes nothing.
 
 - [ ] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
 - [ ] Tests: the settings of one call are gone in the next, also after an error on the same connection
