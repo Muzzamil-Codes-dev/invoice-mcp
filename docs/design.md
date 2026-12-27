@@ -99,7 +99,7 @@ A suggestion is `accept` or `reject`, with a reason of at most 300 characters.
 - The document screen checks the invoice again when it opens. If a bank reason has appeared since, or the original no longer reads the same, an `accept` is not shown.
 - A new suggestion on the same document replaces the shown one. Old ones are kept.
 
-**In the invoice page.** The waiting list says "has a suggestion", without saying which, because that is only known for sure once the document is open. The document screen shows it above the decision:
+**In the invoice page.** The waiting list says "has a suggestion", without saying which. The list makes the same check as the document, but something can change in between. The document screen shows it above the decision:
 
 ```
   Suggested by the assistant, asked by Dana, 10 minutes ago
