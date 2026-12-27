@@ -189,19 +189,22 @@ def allowed(person: Person, tool: str) -> bool     # in people.py
 class Call:                                        # one for each request, in a context variable
     person: Person
     store: Store                                   # inside the open transaction
-    rows: int; documents: list[int]; invoices: list[int]
+    def showed(self, *, rows: int, documents: list[int], invoices: list[int]) -> None
+                                                   # every tool calls it, or the call fails
 
 def current_call() -> Call                         # how a tool gets its store
 class Refused(Exception): why: Why; message: str   # a tool raises it to refuse
 ```
 
-Order: count the call (60 a minute for each person), check the job, open one transaction, set both settings, run the tool, write the log row, commit. **Only the gate writes the log,** so there is one row for each call. A refusal or a failure rolls back and gets its row in a transaction of its own. Past the speed limit only the first refusal in a minute gets a row, or the log itself could be flooded. Everything that touches Postgres runs in a worker thread.
+Order: count the call (60 a minute for each person), check the job, count a suggestion (20 an hour), open one transaction, set both settings, check the input, run the tool, write the log row, commit. **Only the gate writes the log,** so there is one row for each call. A refusal or a failure rolls back and gets its row in a transaction of its own. Past a speed limit only the first refusal in a minute gets a row, or the log itself could be flooded. Everything that touches Postgres runs in a worker thread.
+
+The gate stands in front of everything the toolkit does with a message, and lets through only what an assistant needs: `initialize`, `server/discover`, `ping`, `tools/list` and `tools/call`.
 
 The gate also filters the list of tools, and replaces the toolkit's own message about wrong input, which shows internal names. An unknown tool is logged as `unknown`, because its name is input too. A request that the toolkit refuses as broken before the gate has no row, and the README says so.
 
-Log columns: `at, person_id, person_name, job, client, tool, result (answered, refused, failed), why, rows, documents, invoices, took_ms`. `why` is one of a few fixed words, never input.
+Log columns: `at, person_id, person_name, job, client, tool, result (answered, refused, failed), why, rows, documents, invoices, took_ms`. `why` is one of a few fixed words, never input. `rows` is how many invoices, documents or groups the answer holds.
 
-`setup` needs an owner's connection. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add log rows, and add suggestions with only `document_id, action, why, person_id, person_name`, so it cannot choose their number or date, and takes the right to make temporary objects in this database from everyone but its owner, because Postgres gives that right to all logins. Running it twice changes nothing.
+`setup` needs a connection of the owner, who also has to be an administrator of Postgres. It makes the login `invoice_assistant` with a password from `INVOICE_MCP_DB_PASSWORD`, allows it to read the views, add log rows, and add suggestions with only `document_id, action, why, person_id, person_name`, so it cannot choose their number or date. It takes away every other right, also the ones everyone has. Running it twice changes nothing. If the login owns anything, setup says what and changes nothing.
 
 - [x] Tests as the login itself: reading each table, changing or deleting an invoice, reading, changing or deleting the log, making a table, a temporary table or a function: all refused by Postgres
 - [x] Tests: the settings of one call are gone in the next, also after an error on the same connection
@@ -262,6 +265,19 @@ An `accept` is `null` in the API when a reason now is `bank_changed` or `bank_un
 - [ ] README: what it is, a picture of the card, how to run it, how a request is checked, the attempts and their result, what the review found. The limit that Claude Code can go around the server stands near the top
 - [ ] The setting that gives Claude Code only this server's tools, tried out and written down, called a setting and not a wall
 - [ ] Update the handover
+
+## What changed while building
+
+| What | Why |
+|---|---|
+| Each call has a new connection, and at most 20 are open | Nothing of one person can be left for the next, and there is no pool to explain. 60 calls take about 0.3 seconds. Postgres takes 100 connections, and the invoice page needs some too |
+| A call finishes when the person hangs up | Otherwise it would have no row in the log |
+| Setup takes back rights the login already had | A login belongs to the whole Postgres server, so it can be there already and be able to do more |
+| Everyone (`PUBLIC`) loses all rights in the schemas `public`, `assistant` and `invoice_mcp`, and the right to temporary tables | What everyone may do, the login may do too. Another program that uses this database with a login of its own needs its own rights from now on |
+| Setup stops when the login owns something | Handing it to the owner could give a function of the login the rights of the owner |
+| The server only starts, and only answers, as `invoice_assistant` | With the owner's address everything would seem to work, without the limits |
+| The access log names only paths the server has, and websockets are off | A pass that someone puts in the address would be printed. The lines about websockets go round that filter |
+| Left as it is: a Postgres that freezes in the middle of a question | The time limit of 10 seconds is kept by Postgres itself, and a frozen one does not keep it. The network settings do not help, because the computer still answers for it. 20 such calls stop the server until Postgres goes on or is restarted |
 
 ## Review focus
 

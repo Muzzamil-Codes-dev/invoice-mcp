@@ -120,12 +120,14 @@ assistant  --pass-->  this server  --limited login-->  Postgres
 ```
 
 1. **The pass.** Signed by our sign-in service, meant for this server, and not expired. Otherwise: 401, and nothing else runs.
-2. **The job.** Is this tool for this job?
-3. **The input.** Each tool takes a few typed values. SQL is fixed text, and values are always passed separately.
-4. **The database.** Its own login, described below.
-5. **The log.** Written in the same transaction as the answer. If it cannot be written, there is no answer. A refused or failed call gets its row in a transaction of its own. If Postgres is down, there is no answer and no row, only a line in the server's ordinary output.
+2. **The speed.** At most 60 calls a minute for each person, and 20 suggestions an hour. Refused calls count too.
+3. **The job.** Is this tool for this job?
+4. **The database.** A transaction opens with a login of its own, described below, and is told which carriers and prices this person may see.
+5. **The input.** Each tool takes a few typed values.
+6. **The tool.** SQL is fixed text, and values are always passed separately.
+7. **The log.** Written in the same transaction as the answer. If it cannot be written, there is no answer. A refused or failed call gets its row in a transaction of its own. If Postgres is down, there is no answer and no row, only a line in the server's ordinary output.
 
-The first three are in our code. The fourth holds even if our code has a mistake.
+Most of this is in our code. The limits of the database login hold even if our code has a mistake.
 
 ### The database login
 
@@ -150,13 +152,13 @@ Two parts of the newest MCP rules are still experimental in Keycloak: assistants
 
 ### The log
 
-One row for each call: time, person, job, which program they used, tool, whether it was answered, refused or failed, why, how many rows, and the ids of the documents and invoices shown. It never holds amounts, or the text someone searched for.
+One row for each call, except past a speed limit: time, person, job, which program they used, tool, whether it was answered, refused or failed, why, how many rows, and the ids of the documents and invoices shown. It never holds amounts, or the text someone searched for.
 
 A request without a valid pass has no person, so it goes to the server's ordinary output instead.
 
 The log is read from the command line by whoever runs the database. The assistant has no tool for it.
 
-**A limit on speed:** 60 calls a minute and 20 suggestions an hour for each person, counted in memory, so a restart resets it.
+**A limit on speed:** 60 calls a minute and 20 attempts to suggest an hour for each person. Attempts that are refused count too. Past a limit, only the first refusal in a minute gets a row, or the log itself could be flooded. It is counted in memory, so a restart resets it.
 
 ## Approaches considered
 
