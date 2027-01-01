@@ -79,10 +79,18 @@ The job and the carriers are set in the sign-in service and travel in the pass. 
 
 **Bank details in the wrong place.** An account can end up in another field. The views deal with that before anything is cut:
 - When the columns of a row have moved, none of its values are shown. An account could be sitting where the invoice number belongs.
-- A text that contains an account we know, from any carrier or invoice, is masked, however it is spaced.
+- A text that contains an account we know is masked, however it is spaced. Accounts on file and on loaded invoices count everywhere. One that was only seen in a carrier's file counts for the text of that carrier's own files, or a carrier could use it to blank out other people's data, or an invoice of its own that we already loaded.
 - A text that contains something shaped like an IBAN is masked.
+- An amount that contains an account we know is left out. Zeros in front count too, although an amount loses them.
 
-What is left: a carrier who types a new account of an unusual shape into, say, the invoice number. That would be shown. It is their own text, and we have no way to recognise it.
+What is left, because we cannot recognise it or because catching it would hide too much:
+- a new account of an unusual shape that a carrier types into, say, the invoice number
+- an account written with look-alike letters from another alphabet
+- an account that was read as a date, split over two amounts, or typed as an amount when fewer than 5 digits follow its first zeros
+- part of an account, such as the last 8 digits, or an account of fewer than 8 characters
+- an account that used to be on file, or one that the rows of an invoice disagree on
+
+And the other way round: some harmless text looks like an IBAN and is hidden, such as a file name with a date and time in it.
 
 ## Suggestions
 
@@ -93,7 +101,7 @@ A suggestion is `accept` or `reject`, with a reason of at most 300 characters.
 - The document screen checks the invoice again when it opens. If a bank reason has appeared since, or the original no longer reads the same, an `accept` is not shown.
 - A new suggestion on the same document replaces the shown one. Old ones are kept.
 
-**In the invoice page.** The waiting list says "has a suggestion", without saying which, because that is only known for sure once the document is open. The document screen shows it above the decision:
+**In the invoice page.** The waiting list says "has a suggestion", without saying which. The list makes the same check as the document, but something can change in between. The document screen shows it above the decision:
 
 ```
   Suggested by the assistant, asked by Dana, 10 minutes ago
@@ -114,12 +122,14 @@ assistant  --pass-->  this server  --limited login-->  Postgres
 ```
 
 1. **The pass.** Signed by our sign-in service, meant for this server, and not expired. Otherwise: 401, and nothing else runs.
-2. **The job.** Is this tool for this job?
-3. **The input.** Each tool takes a few typed values. SQL is fixed text, and values are always passed separately.
-4. **The database.** Its own login, described below.
-5. **The log.** Written in the same transaction as the answer. If it cannot be written, there is no answer. A refused or failed call gets its row in a transaction of its own. If Postgres is down, there is no answer and no row, only a line in the server's ordinary output.
+2. **The speed.** At most 60 calls a minute for each person, and 20 suggestions an hour. Refused calls count too.
+3. **The job.** Is this tool for this job?
+4. **The database.** A transaction opens with a login of its own, described below, and is told which carriers and prices this person may see.
+5. **The input.** Each tool takes a few typed values.
+6. **The tool.** SQL is fixed text, and values are always passed separately.
+7. **The log.** Written in the same transaction as the answer. If it cannot be written, there is no answer. A refused or failed call gets its row in a transaction of its own. If Postgres is down, there is no answer and no row, only a line in the server's ordinary output.
 
-The first three are in our code. The fourth holds even if our code has a mistake.
+Most of this is in our code. The limits of the database login hold even if our code has a mistake.
 
 ### The database login
 
@@ -134,7 +144,9 @@ It cannot read any table directly, and it cannot change or delete anything, its 
 
 **The views also filter and replace.** Prices, and reasons with prices in them, are replaced inside the view, not in our code. At the start of each transaction the server tells Postgres which carriers this person may see, and whether they may see prices. The views use both. If the server forgets, they show nothing.
 
-Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice.
+**A reason can give a price away without naming it.** A carrier can bill one shipment of another carrier at many prices, and the only line without "price differs" is then the right one. So when a line is about another carrier's shipment, only Accounts is told that the price differs. Everybody else is told that the shipment is not theirs, which is reason enough to stop.
+
+Being honest about this last part: it guards against a mistake in our queries. It would not stop someone who had taken over the server itself. That person could claim to be Accounts, but with this login they still could not read the bank details on file or change an invoice. They could stop the server, because Postgres lets every login change its own password and settings. Running `setup` again with a new password puts both back, once the connections that were open are closed.
 
 ### Sign-in
 
@@ -144,13 +156,13 @@ Two parts of the newest MCP rules are still experimental in Keycloak: assistants
 
 ### The log
 
-One row for each call: time, person, job, which program they used, tool, whether it was answered, refused or failed, why, how many rows, and the ids of the documents and invoices shown. It never holds amounts, or the text someone searched for.
+One row for each call, except past a speed limit: time, person, job, which program they used, tool, whether it was answered, refused or failed, why, how many rows, and the ids of the documents and invoices shown. It never holds amounts, or the text someone searched for.
 
 A request without a valid pass has no person, so it goes to the server's ordinary output instead.
 
 The log is read from the command line by whoever runs the database. The assistant has no tool for it.
 
-**A limit on speed:** 60 calls a minute and 20 suggestions an hour for each person, counted in memory, so a restart resets it.
+**A limit on speed:** 60 calls a minute and 20 attempts to suggest an hour for each person. Attempts that are refused count too. Past a limit, only the first refusal in a minute gets a row, or the log itself could be flooded. It is counted in memory, so a restart resets it.
 
 ## Approaches considered
 

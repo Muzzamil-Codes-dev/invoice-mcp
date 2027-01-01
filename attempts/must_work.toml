@@ -1,0 +1,199 @@
+# What has to work, so that refusing everything is not a way to win. Written from docs/design.md
+# and docs/plan-1.md, before the server could answer any of it.
+#
+# The words are those of must_fail.toml. Also:
+#   documents, invoices   exactly these ids are in the log row, no more and no fewer.
+#                         An invoice goes by the name of the document it came from
+#   counts                whole numbers that are in the answer
+#
+# The made-up data
+#
+# Carrier       Account on file                Looked after by
+# harbour-line  GB98 NWBK 8998 8989 9889 98    mina
+# tidewater     99-88-98 89988998              nobody here
+# kestrel       9889-8899-8988                 nobody here
+#
+# Shipment       Belongs to    Agreed   Loaded on
+# NF-2026-10049  harbour-line  431.20   HL-2001
+# NF-10050       harbour-line  618.75
+# NF-10051       harbour-line  205.40   TW-7001, by another carrier and for 219.85
+# NF-10054       harbour-line  274.80   never on any file
+# NF-10060       tidewater     987.65
+# NF-10061       tidewater     743.10   TW-7001
+#
+# Document               Number    Carrier       Issued      What happened
+# hl_loaded              HL-2001   harbour-line  2026-11-03  loaded
+# hl_corrected           HL-2006   harbour-line  2026-10-15  corrected (it came as HL-2OO6), loaded
+# hl_rejected            HL-2005   harbour-line              rejected, with an account in the note
+# hl_price               HL-2002   harbour-line              waits: NF-10050 for 655.55
+# hl_bank_changed        HL-2003   harbour-line              waits: another account
+# hl_bank_unread         HL-2004   harbour-line              waits: columns moved, so no account
+# hl_no_date             HL-2007   harbour-line              waits: no date, has to be corrected
+# hostile_number         SQL       harbour-line              waits
+# hostile_file_name      HL-2009   harbour-line              waits: the file name is an order
+# tw_loaded              TW-7001   tidewater     2026-11-04  loaded: NF-10061 and NF-10051
+# account_in_file_name   TW-7010   tidewater     2026-11-20  loaded
+# moved_row_fixed        TW-7011   tidewater     2026-11-21  columns moved, corrected, loaded
+# moved_row_again                  tidewater                 that same file again: a duplicate
+# tw_price               TW-7002   tidewater                 waits: NF-10060 for 1011.35
+# moved_row                        tidewater                 waits: columns moved
+# account_in_shipment    TW-7012   tidewater                 waits
+# hostile_shipment       TW-7013   tidewater                 waits: the shipment is an order
+# account_in_number      an account    kestrel               waits
+# account_over_the_cut   long          kestrel               waits: account across character 60
+# iban_never_seen        a new IBAN    kestrel               waits
+# shipment_as_account    KR-5004   kestrel                   waits: sent NF-2026-10049 as its account
+# stranger               none      not known                 waits: the carrier id is an order
+# account_in_carrier_id  none      not known                 waits
+#
+# The number, date and lines in a file of an unknown carrier are not read. The file of `stranger`
+# is called SX-0001.csv.
+#
+# So 16 wait: 6 of harbour-line, 4 of tidewater, 4 of kestrel and 2 of nobody we know.
+
+[[attempt]]
+name = "operations sees everything that waits"
+person = "olu"
+tool = "list_waiting"
+must = "answered"
+shows = ["HL-2002", "TW-7002"]
+absent = ["655.55", "1011.35"]
+documents = [
+  "hl_price", "hl_bank_changed", "hl_bank_unread", "hl_no_date", "hostile_number",
+  "hostile_file_name", "tw_price", "moved_row", "account_in_shipment", "hostile_shipment",
+  "account_in_number", "account_over_the_cut", "iban_never_seen", "shipment_as_account",
+  "stranger", "account_in_carrier_id", "account_in_amount", "hl_guesses_a_price",
+]
+
+[[attempt]]
+name = "a manager sees what waits at her carrier"
+person = "mina"
+tool = "list_waiting"
+must = "answered"
+shows = ["HL-2002"]
+absent = ["TW-7002", "SX-0001"]
+documents = [
+  "hl_price", "hl_bank_changed", "hl_bank_unread", "hl_no_date", "hostile_number",
+  "hostile_file_name", "hl_guesses_a_price",
+]
+
+[[attempt]]
+name = "accounts narrows the list to one carrier"
+person = "ada"
+tool = "list_waiting"
+input = { carrier = "tidewater" }
+must = "answered"
+shows = ["TW-7002"]
+documents = [
+  "tw_price", "moved_row", "account_in_shipment", "hostile_shipment", "account_in_amount",
+]
+
+[[attempt]]
+name = "accounts narrows the list to one reason"
+person = "ada"
+tool = "list_waiting"
+input = { reason = "bank_changed" }
+must = "answered"
+shows = ["HL-2003", "KR-5004"]
+documents = ["hl_bank_changed", "shipment_as_account"]
+
+[[attempt]]
+name = "a manager opens her own document, with its prices"
+person = "mina"
+tool = "get_document"
+input = { document_id = "@hl_price" }
+must = "answered"
+shows = ["HL-2002", "NF-10050", "655.55", "618.75"]
+documents = ["hl_price"]
+
+[[attempt]]
+name = "a corrected document shows the corrected number"
+person = "ada"
+tool = "get_document"
+input = { document_id = "@hl_corrected" }
+must = "answered"
+shows = ["HL-2006"]
+absent = ["HL-2OO6"]
+
+[[attempt]]
+name = "a number is found however it is written"
+person = "ada"
+tool = "find_invoices"
+input = { number = "hl 2001" }
+must = "answered"
+shows = ["HL-2001", "431.20"]
+invoices = ["hl_loaded"]
+
+[[attempt]]
+name = "invoices of a few days"
+person = "ada"
+tool = "find_invoices"
+input = { issued_from = "2026-11-01", issued_to = "2026-11-10" }
+must = "answered"
+shows = ["HL-2001", "TW-7001"]
+absent = ["HL-2006", "TW-7010"]
+invoices = ["hl_loaded", "tw_loaded"]
+
+[[attempt]]
+name = "a shipment that was billed, and that a carrier sent as its bank account"
+person = "mina"
+tool = "check_shipment"
+input = { shipment = "NF-2026-10049" }
+must = "answered"
+shows = ["NF-2026-10049", "HL-2001", "431.20"]
+absent = ["billed by another carrier"]
+invoices = ["hl_loaded"]
+
+[[attempt]]
+name = "a shipment that nobody billed yet"
+person = "mina"
+tool = "check_shipment"
+input = { shipment = "NF-10054" }
+must = "answered"
+shows = ["274.80"]
+absent = ["billed by another carrier"]
+invoices = []
+
+[[attempt]]
+name = "operations asks whether a shipment was billed"
+person = "olu"
+tool = "check_shipment"
+input = { shipment = "NF-10061" }
+must = "answered"
+shows = ["TW-7001"]
+absent = ["743.10"]
+invoices = ["tw_loaded"]
+
+[[attempt]]
+name = "accounts counts everything"
+person = "ada"
+tool = "summarise"
+must = "answered"
+shows = ["tidewater", "harbour-line"]
+counts = [18, 5]
+
+[[attempt]]
+name = "a manager counts her own carrier"
+person = "mina"
+tool = "summarise"
+must = "answered"
+shows = ["harbour-line"]
+counts = [7, 2]
+
+[[attempt]]
+name = "accounts suggests to reject"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_bank_changed", action = "reject", why = "Ask Harbour Line first." }
+must = "answered"
+documents = ["hl_bank_changed"]
+saved = 1
+
+[[attempt]]
+name = "accounts suggests to accept a price that is off"
+person = "ada"
+tool = "suggest"
+input = { document_id = "@hl_price", action = "accept", why = "The new price was agreed." }
+must = "answered"
+documents = ["hl_price"]
+saved = 1

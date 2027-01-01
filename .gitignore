@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 .env
 .superpowers/
+dist/
+*.egg-info
+.DS_Store
+demo/server.log
